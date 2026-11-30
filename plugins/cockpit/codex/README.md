@@ -2,7 +2,7 @@
 
 Codex keeps its native session display. The companion is a separate Windows Terminal tab for pipeline runs, PR/CI verdicts, runners and quota readings. It contains no model calls, transcript reader, approval decisions or GitHub writes. Claude's existing Mod and notification defaults continue to work.
 
-Requirements: Windows, PowerShell 7, Windows PowerShell, Node 24 with native TypeScript support, and Codex with documented command hooks. `wt.exe` plus a Windows Terminal host (`WT_SESSION`) enables automatic opening. `gh` is optional for live PR/runner reads. Missing Terminal leaves the native CLI available. Tests use fixture homes, synthetic hook events and a local Codex app-server that only lists skills/hooks; no model, authentication changes, GitHub queries or desktop notifications run in tests.
+Requirements: Windows, PowerShell 7, Windows PowerShell, Node 26 with native TypeScript support, and Codex with documented command hooks. `wt.exe` plus a Windows Terminal host (`WT_SESSION`) enables automatic opening. `gh` is optional for live PR/runner reads. Missing Terminal leaves the native CLI available. Tests use fixture homes, synthetic hook events and a local Codex app-server that only lists skills/hooks; no model, authentication changes, GitHub queries or desktop notifications run in tests.
 
 ## Install and review
 
