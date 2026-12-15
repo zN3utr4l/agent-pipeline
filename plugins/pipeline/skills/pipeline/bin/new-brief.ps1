@@ -83,7 +83,7 @@ if ($PSBoundParameters.ContainsKey('Issue')) {
                 if ($LASTEXITCODE -ne 0 -or -not $ownerToken) { throw "could not obtain the GitHub token for '$owner'" }
                 [Environment]::SetEnvironmentVariable('GH_TOKEN', $ownerToken, 'Process')
             }
-            $issueOutput = Invoke-Utf8Native { (& gh issue view $Issue --repo $github --json number,title,body,url 2>&1 | Out-String) }
+            $issueOutput = Invoke-Utf8Native { (& gh issue view $Issue --repo $github --json number,title,body,url 2>$null | Out-String) }
             if ($LASTEXITCODE -ne 0) { throw "gh issue view failed for '$github' issue $Issue (exit $LASTEXITCODE)" }
             $issueData = $issueOutput | ConvertFrom-Json
         }

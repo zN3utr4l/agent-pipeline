@@ -15,7 +15,7 @@ try {
     $json = [ordered]@{ number = 57; title = 'Requests no longer time out'; body = '- [ ] café — ready'; url = 'https://github.com/fixture/sample/issues/57' } | ConvertTo-Json -Compress
     [IO.File]::WriteAllText("$root\issue.json", $json, $utf8)
     Set-Content -LiteralPath "$root\bin\gh.cmd" -Encoding ascii -Value @(
-        '@echo off', 'if "%1"=="auth" (echo tok& exit /b 0)', "type `"$root\issue.json`"")
+        '@echo off', 'if "%1"=="auth" (echo tok& exit /b 0)', 'echo hint: use gh event listen 1>&2', "type `"$root\issue.json`"")
     $oldPath = $env:PATH; $oldHome = $env:PIPELINE_HOME
     $env:PATH = "$root\bin;$oldPath"; $env:PIPELINE_HOME = "$root\home"
     try {
