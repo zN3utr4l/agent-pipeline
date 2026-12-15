@@ -46,6 +46,10 @@ function global:gh {
     }
 
     $global:LASTEXITCODE = [int]$entry.ExitCode
+    # A native gh under 2>&1 delivers each stderr line as an ErrorRecord in the stream.
+    foreach ($line in @($entry.Stderr)) {
+        [System.Management.Automation.ErrorRecord]::new([System.Exception]::new($line), 'FakeGhStderr', 'NotSpecified', $null)
+    }
     if ($null -ne $entry.Output) {
         return $entry.Output
     }
@@ -54,10 +58,11 @@ function global:gh {
 function New-Entry {
     param(
         [string]$Output,
-        [int]$ExitCode = 0
+        [int]$ExitCode = 0,
+        [string[]]$Stderr = @()
     )
 
-    return @{ Output = $Output; ExitCode = $ExitCode }
+    return @{ Output = $Output; ExitCode = $ExitCode; Stderr = $Stderr }
 }
 
 function New-PrJson {
@@ -235,6 +240,14 @@ $cases = @(
             "run view 101 --repo $repo --json databaseId,headSha,workflowName,status,conclusion,url",
             "run view 102 --repo $repo --json databaseId,headSha,workflowName,status,conclusion,url"
         )
+    },
+    @{
+        Name = 'stderr-hints-on-success-are-ignored'
+        Pr = @(New-Entry -Output (New-PrJson -HeadSha $headSha -Checks $greenChecks) -Stderr @('hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:', 'hint:   gh event listen --repo fixture'))
+        Runs = @{ '101' = @(New-Entry -Output (New-RunJson -Id 101 -HeadSha $headSha -Status 'completed' -Conclusion 'success') -Stderr @('hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:', 'hint:   gh event listen --repo fixture')) }
+        Params = @{ PR = 136; ExpectedHeadSha = $headSha; RunId = @(101) }
+        ExpectedExit = 0
+        ExpectedStates = @('SUCCESS')
     },
     @{
         Name = 'run-only-cd-succeeds-without-pr'

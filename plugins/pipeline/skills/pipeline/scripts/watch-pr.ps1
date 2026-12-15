@@ -180,7 +180,8 @@ function Invoke-GhJson {
     }
 
     try {
-        return ($raw -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
+        $stdout = @($raw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+        return ($stdout -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
         $detail = Get-Detail $_.Exception.Message
