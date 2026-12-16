@@ -113,14 +113,14 @@ try {
     Assert-True ($sampleApp.Output -match '(?m)^Long steps: none\.\r?$') 'default long steps must be none'
     Assert-True (-not $sampleApp.Output.Contains('Repo notes:')) 'absent notes rendered a heading'
     Assert-True ($sampleApp.Output -match 'next step\.\r?\n\r?\n## Verify') 'absent notes added extra blank lines'
-    # Ponytail rules from the first paragraph through "Never cut:", as one section right before Return.
     $economy = [regex]::Match($sampleApp.Output, '(?ms)^## Code economy\r?$.*?(?=^## )')
     Assert-True ($economy.Success -and $sampleApp.Output.Substring($economy.Index + $economy.Length).StartsWith('## Return')) 'Code economy must be the section right before Return'
-    Assert-True ($economy.Value -match "(?s)^## Code economy\r?\n\r?\nPonytail v5\.3\.3 \(``7801d06``\)[^\r\n]*Report what you skipped or did not check in the report's Risks line\.\r?\n\r?\nYou are a lazy senior developer\..*### The smallest complete change.*\r?\nNever cut: [^\r\n]*anything the user asked for\.\r?\n\r?\n$") "Code economy pin, adapter or ruleset wrong: $($economy.Value)"
-    $vendorRules = ((Get-Content -LiteralPath (Join-Path $root 'vendor\ponytail\AGENTS.md'))[2..29] -replace '^## ', '### ') -join "`n"
-    Assert-True ($economy.Value.Replace("`r`n", "`n").EndsWith($vendorRules + "`n`n")) 'Code economy lost or changed vendored rules'
-    Assert-True ([regex]::Matches($sampleApp.Output, '(?m)^## Code economy\r?$').Count -eq 1 -and [regex]::Matches($sampleApp.Output, '(?m)^You are a lazy senior developer\.').Count -eq 1) 'Code economy rules rendered more than once'
-    Assert-True ($sampleApp.Output -notmatch 'lazy senior dev mode|ponytail repo itself') 'ponytail H1 or closing parenthetical rendered'
+    $economyLines = $economy.Value.Trim() -split '\r?\n' | Where-Object { $_ }
+    Assert-True ($economyLines.Count -eq 3 -and $economy.Value.Trim().Length -lt 650) 'Code economy must contain only a compact summary and protections'
+    Assert-True ($economy.Value -match 'Ponytail v5\.3\.3 \(`7801d06`\).*Risks line.*minimum complete diff.*existing patterns.*affected callers.*focused tests') 'Code economy summary or pin missing'
+    $neverCut = @(Get-Content -LiteralPath (Join-Path $root 'vendor\ponytail\AGENTS.md') | Where-Object { $_ -like 'Never cut:*' })
+    Assert-True ($neverCut.Count -eq 1 -and $economyLines[-1] -ceq $neverCut[0]) 'Code economy lost or changed the vendored protections line'
+    Assert-True ([regex]::Matches($sampleApp.Output, '(?m)^## Code economy\r?$').Count -eq 1 -and [regex]::Matches($sampleApp.Output, '(?m)^Never cut:').Count -eq 1) 'Code economy rendered more than once'
     $sampleWeb = Invoke-NewBrief @('-Repo', 'sample-web', '-Topic', 'deadline-notes', '-DryRun')
     Assert-True ($sampleWeb.ExitCode -eq 0 -and $sampleWeb.Output.Contains('npm run test:ci -- --maxWorkers=6')) 'SampleWeb bounded concurrency gate not rendered'
     Assert-True ($sampleWeb.Output.Contains('node --test scripts/*.test.mjs') -and $sampleWeb.Output.Contains('.github/') -and $sampleWeb.Output.Contains('Ops tooling tests') -and $sampleWeb.Output.Contains('not part of `test:ci`')) 'SampleWeb ops tooling note not rendered'
@@ -134,8 +134,7 @@ try {
             '\build\pipeline\probe',
             'ci-sample-app.yml',
             'none — bounded design approved in chat',
-            'effort `medium`',
-            'templates\report.md'
+            'effort `medium`'
         )) {
         Assert-True ($sampleApp.Output.Contains($text)) "sample-app brief missing $text"
     }
@@ -201,6 +200,14 @@ try {
     Assert-True ($issue.Output -notmatch 'Already completed|Also completed') 'checked acceptance included'
     Assert-True ($issue.Output -notmatch '<fill: observable acceptance') 'default Done-when hint kept with acceptance lines'
     Assert-True ($issue.Output -match '<fill: reviewer check') 'reviewer acceptance hint was removed'
+    $reportText = (Get-Content -Raw -LiteralPath (Join-Path $root 'templates\report.md')).Trim().Replace("`r`n", "`n")
+    foreach ($provider in @('codex', 'claude')) {
+        $withIssue = Invoke-NewBrief @('-Repo', 'sample-app', '-Topic', 'decision', '-Executor', $provider, '-Issue', '234', '-IssueJson', $issueJson, '-DryRun')
+        $rendered = $withIssue.Output.Replace("`r`n", "`n")
+        Assert-True ($withIssue.ExitCode -eq 0 -and $rendered.Contains("Executor: $provider ")) "issue brief failed for $provider"
+        Assert-True ($rendered -match '(?s)## Done when\n\n- First acceptance\n- Indented acceptance\n- <fill: reviewer check[^\n]*>\.\n\n## Decision\n\n<fill:[^\n]*invariant[^\n]*falsifying check[^\n]*\n\n## Files' -and [regex]::Matches($rendered, '(?m)^## Decision$').Count -eq 1) "Decision field or issue checklist misplaced for $provider"
+        Assert-True ($rendered -match '(?s)## Return\n.*Start with STATUS\. For routine work use one line per field or check' -and $rendered.TrimEnd().EndsWith($reportText) -and [regex]::Matches($rendered, [regex]::Escape($reportText)).Count -eq 1 -and $rendered -notmatch 'templates[\\/]report\.md') "Return must embed the report format once without a template path for $provider"
+    }
     $noAcceptanceJson = Join-Path $work 'no-acceptance.json'
     [pscustomobject]@{ number=234; url='https://github.com/fixture-team/SampleApp/issues/234'; body='- [x] Complete' } | ConvertTo-Json | Set-Content -LiteralPath $noAcceptanceJson -Encoding utf8
     $noAcceptance = Invoke-NewBrief @('-Repo', 'sample-app', '-Topic', 'no-acceptance', '-Issue', '234', '-IssueJson', $noAcceptanceJson, '-DryRun')

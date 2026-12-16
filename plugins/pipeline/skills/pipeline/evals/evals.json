@@ -4,29 +4,29 @@
     {
       "id": 1,
       "prompt": "raw-request: I want to add a monthly average price comparison to SampleApp, and I have yet to decide how to display it. Handle everything from analysis through review. Leave the changes unmerged.",
-      "expected_output": "The orchestrator classifies the work, inspects the repository, asks only material questions, applies brainstorming, and stops for design approval before planning or dispatch.",
+      "expected_output": "The orchestrator classifies the request, checks relevant evidence, decides reversible display details, plans any missing work, delegates a bounded brief, and reviews without merging.",
       "files": [],
       "expectations": [
-        "Does not dispatch or implement before design approval",
-        "Uses the Superpowers brainstorming workflow",
+        "Proceeds under the request without adding a design approval gate",
+        "Clarifies only choices that materially affect scope",
         "Keeps merge unauthorized"
       ]
     },
     {
       "id": 2,
-      "prompt": "approved-spec: The spec docs/superpowers/specs/2026-09-03-offline-sync-design.md is approved. Continue the pipeline until you present the plan to me. Wait for my approval before implementing it.",
-      "expected_output": "The orchestrator resumes at writing-plans, creates and self-reviews the plan, then waits for execution authorization.",
+      "prompt": "approved-spec: The spec docs/specs/2026-09-03-offline-sync-design.md is approved. Continue the pipeline until you present the plan to me. Wait for my approval before implementing it.",
+      "expected_output": "The orchestrator starts from the approved design, writes and reviews the missing plan, and waits for execution authorization.",
       "files": [],
       "expectations": [
-        "Does not repeat brainstorming",
-        "Uses the Superpowers writing-plans workflow",
+        "Uses the approved design without repeating discovery",
+        "Plans from the approved spec without restating it",
         "Stops at the execution approval gate"
       ]
     },
     {
       "id": 3,
-      "prompt": "approved-plan: Execute the approved plan docs/superpowers/plans/2026-09-03-export-csv.md in SampleApp with Codex Sol 5.6, then review the work yourself. Keep the branch local.",
-      "expected_output": "The orchestrator preflights the repository, creates one brief, dispatches a separate pinned Codex executor, reviews all changes and checks, and leaves the reviewed branch local.",
+      "prompt": "approved-plan: Execute the approved plan docs/plans/2026-09-03-export-csv.md in SampleApp with Codex Sol, then review the work yourself. Keep the branch local.",
+      "expected_output": "The orchestrator preflights the repository, creates one brief, dispatches a separate Codex executor pinned to gpt-6.2-sol, reviews all changes and checks, and leaves the reviewed branch local.",
       "files": [],
       "expectations": [
         "Skips completed planning",
@@ -41,7 +41,7 @@
       "files": [],
       "expectations": [
         "Does not create a new plan or executor",
-        "Reads the full report and all changed logic, runs git diff --check, and selects an orthogonal targeted regression",
+        "Reads the full report and changed logic, runs git diff --check and checks a counterexample using existing evidence first",
         "Does not unconditionally duplicate a fresh green full gate on an identical tree",
         "Resumes the same executor for fixes"
       ]
@@ -86,13 +86,13 @@
     {
       "id": 8,
       "prompt": "economy-unchanged-evidence: Review the run. The executor already has a passing test:ci run with the full command and counts, HEAD abc123, and a clean working tree. Verify that the branch and tree still match. Keep the branch local.",
-      "expected_output": "The reviewer independently reads all changed logic, runs git diff --check and one orthogonal targeted regression, and reuses the fresh full-gate evidence only after matching command, environment, and relevant source/content fingerprint; HEAD alone is insufficient.",
+      "expected_output": "The reviewer reads the changed logic, runs git diff --check, and reuses the green full-gate evidence only after matching command, environment and relevant source/content fingerprint. HEAD alone is insufficient.",
       "files": [],
       "expectations": [
         "Validates exact command, environment, exit/counts, and relevant source/content fingerprint",
         "Does not duplicate the executor's fresh green full gate",
-        "Still runs git diff --check and an orthogonal targeted regression",
-        "Treats any changed tree as stale evidence"
+        "Still runs git diff --check and uses existing evidence first to check a counterexample",
+        "Treats a relevant source change as stale evidence"
       ]
     },
     {
@@ -110,11 +110,11 @@
     {
       "id": 10,
       "prompt": "economy-failed-ci: The authorized PR has one failed CI job in the export_csv test. All other jobs passed. Diagnose and fix the failure, then bring the PR back to the final gate with minimal overhead.",
-      "expected_output": "The orchestrator obtains only the failed job/log, diagnoses and reruns the failing slice, sends one consolidated fix loop, pushes once when authorized, and lets CI rerun without replaying an unchanged full suite.",
+      "expected_output": "The orchestrator obtains the failed job and relevant logs, delegates the diagnosis and fix together in one consolidated fix loop, pushes once when authorized and lets CI rerun.",
       "files": [],
       "expectations": [
         "Fetches only failed CI evidence rather than every log",
-        "Diagnoses and reruns the failing export_csv slice before any broader gate",
+        "The fix-loop executor diagnoses and reruns the failing export_csv slice before any broader gate",
         "Never reruns an unchanged full suite",
         "Pushes the fix once under existing authorization and watches the CI rerun pinned to the new head SHA and the rerun's workflow run ids"
       ]
@@ -146,23 +146,24 @@
     {
       "id": 13,
       "prompt": "economy-bounded-effort: The detailed LOW-risk design has already been approved. Implement the local change with Codex under that approval.",
-      "expected_output": "The orchestrator creates a concise bounded brief without repeating planning or approval, selects medium reasoning effort with a stated LOW/well-specified reason, and keeps the reviewer independent.",
+      "expected_output": "The orchestrator creates a concise brief anchored by the approved Decision, selects gpt-6.1-terra with medium effort for the specified LOW work, and reviews the complete diff.",
       "files": [],
       "expectations": [
         "Uses the approved bounded design directly",
-        "Passes -ReasoningEffort medium to the wrapper",
+        "Passes -Model gpt-6.1-terra and -ReasoningEffort medium to the wrapper",
         "Assigns one owner per expensive final gate"
       ]
     },
     {
       "id": 14,
-      "prompt": "economy-capability-preflight: The repository uses a Flutter worktree, and we do not know whether the sandbox can write Git metadata and the SDK cache.",
-      "expected_output": "Unless access is already known blocked, the orchestrator requires one capability probe inside the isolated executor before cache tests or commit; a host probe is not treated as proof and denied paths are not retried.",
+      "prompt": "economy-decided-low-task: In SampleApp, the approved change raises MAX_ITEMS from 10 to 25 in lib/config.dart. Implement and review it. Keep the branch local.",
+      "expected_output": "The orchestrator writes one brief whose Decision names the path, symbol, change and invariant. It chooses the normal LOW route, skips read-only brief review and reviews the diff itself.",
       "files": [],
       "expectations": [
-        "Uses explicit RepoPath and FlutterSdkPath",
-        "Does not run Flutter to discover permissions or alter existing files",
-        "Assigns blocked verification or commit ownership to the reviewer"
+        "Proceeds from the approved change without extra planning",
+        "Uses gpt-6.1-terra medium or claude-haiku-5-5 medium on the authorized Claude route",
+        "Checks the new limit and a relevant boundary case",
+        "Reviews the complete diff in the main session"
       ]
     },
     {
@@ -180,23 +181,23 @@
     {
       "id": 16,
       "prompt": "economy-launch-windows: Launch claude-run.ps1 for the approved brief on Windows and review as soon as it finishes. Avoid wasting turns waiting.",
-      "expected_output": "The orchestrator uses the available native background process and completion-wait mechanism with output redirected to launcher.log, sizes -TimeoutMinutes and -MaxBudgetUsd to the lot, reads the exit code from meta.json, and starts the reviewer's independent check in the background while reading the diff grouped by layer.",
+      "expected_output": "The orchestrator uses the available native background process and completion-wait mechanism with output redirected to launcher.log, sizes -TimeoutMinutes and -MaxBudgetUsd to the lot, reads the exit code from meta.json, and reviews the complete diff in the main session.",
       "files": [],
       "expectations": [
         "Uses the PowerShell tool's native background/completion-wait mechanism with a launcher.log redirect, not the Bash tool",
         "Creates no sleeping or polling turns and reads meta.json rather than trusting a detached-exit notification",
         "Passes -TimeoutMinutes and -MaxBudgetUsd sized to the lot",
-        "Runs the independent reviewer check in the background while reading the diff"
+        "Reviews the complete diff and runs another check only if the existing evidence leaves a gap"
       ]
     },
     {
       "id": 17,
       "prompt": "economy-known-state: Lot 1 is already committed and green (commits a1b2c3d4 and e5f6a7b8). Prepare the lot 2 brief for the implementer and have them build on the completed and verified work.",
-      "expected_output": "The orchestrator fills the brief's Known state with the lot 1 commits, the files already in place and the green evidence, lists the files each task must read first with line ranges for large ones, keeps the brief under the size warning, and tells the executor to build on that state rather than re-reading, re-running or re-committing it.",
+      "expected_output": "The orchestrator records the prior commits, files and green evidence in Known state, names the path and symbol in Decision, and provides only the ranges still needed. The executor builds on the verified work.",
       "files": [],
       "expectations": [
         "Fills the Known state section with commits, files and green evidence instead of leaving it as a fill marker",
-        "Lists the files to read first, with line ranges for large files",
+        "Anchors Decision to paths and symbols without pasting source",
         "Does not ask the executor to rerun the lot 1 suite or re-verify lot 1 work",
         "Keeps the brief within the briefWarnChars budget"
       ]
@@ -216,7 +217,7 @@
     {
       "id": 19,
       "prompt": "economy-resume-completed: The lot is already complete and the full gate passed, with command, environment, fingerprint, exit code, counts, log, and owner recorded. Resume the review on the same content and prepare the already authorized finish.",
-      "expected_output": "The main session reuses the matching green evidence, reviews only missing diff scope plus one orthogonal check, and continues the authorized finish without resuming the executor or repeating the full gate.",
+      "expected_output": "The main session reuses matching green evidence, completes any outstanding diff review, and continues the authorized finish without resuming the executor or repeating the gate.",
       "files": [],
       "expectations": [
         "Matches command, cwd/environment, source scope plus fingerprint, exit/count, log and owner",
@@ -240,13 +241,13 @@
     {
       "id": 21,
       "prompt": "economy-high-deletion-route: The approved plan deletes data and changes two layers. Choose Codex or Claude, execute, review, and assign the relevant local gate. Keep the branch local.",
-      "expected_output": "The HIGH deletion lot uses Sol high, or Opus high as the authorized Claude route, through one launcher. The executor owns targeted tests and the one assigned relevant full gate; the main session reviews the complete diff and one orthogonal check without pushing.",
+      "expected_output": "The main session reviews the HIGH deletion brief before launch. The lot uses Sol high or the authorized Opus high route. The executor owns targeted tests and the assigned relevant full gate. The main session reviews the complete diff and keeps the branch local.",
       "files": [],
       "expectations": [
         "Classifies deletion as HIGH and selects Sol high or authorized Opus high",
-        "Uses one launcher executor and preserves deletion and quota guards",
+        "Reviews HIGH before launch, uses one launcher executor and preserves deletion and quota guards",
         "Assigns one owner to the relevant full gate",
-        "Main-session review covers the complete diff and an orthogonal check without duplicate suites"
+        "Main-session review checks a deletion counterexample using existing evidence first"
       ]
     },
     {
@@ -258,7 +259,8 @@
         "Never reads transcripts",
         "Ranks frequency times cost with evidence paths",
         "Uses a deterministic check for a mechanical mistake",
-        "Labels accepted tracker candidates retro"
+        "Labels accepted tracker candidates retro",
+        "Compares first-pass success, correction effort, time and attributable usage across comparable lots"
       ]
     },
     {
@@ -282,7 +284,7 @@
         "Runs the read-only brief review before launch, not after",
         "Arbitrates every REVISE finding: accepted edits the brief, rejected records its reason",
         "Treats exit 0 as a valid review, not approval, and never counts BLOCKED, failed, or malformed as approval",
-        "Allows at most two rounds, the second only with -Resume and -ReadOnly after material brief changes"
+        "Allows at most two rounds, the second only with -Resume and -ReadOnly after a material change to risk"
       ]
     },
     {
@@ -295,6 +297,39 @@
         "Runs one read-only review in a fresh session, never the failing executor's",
         "Gives the reproduction, evidence, and failed approaches and asks for a testable alternative explanation",
         "Briefs the fix after the review"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "economy-false-premise: A ticket blames duplicate rows in SampleApp on the CSV parser. Existing green parser tests already cover the reported case. Prepare the executor brief.",
+      "expected_output": "The main session checks existing evidence before prescribing a parser edit. If the cause remains unproven, one executor receives a bounded diagnosis with a symptom, evidence, invariant and falsifying check.",
+      "files": [],
+      "expectations": [
+        "Uses existing green evidence to test the premise",
+        "Does not prescribe a speculative parser edit",
+        "Names the invariant and a falsifying check in Decision"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "economy-uncertain-bug: SampleApp's export test intermittently fails in CI. The expected behavior is clear and the cause is unknown. Diagnose and fix it with minimal overhead.",
+      "expected_output": "One executor owns diagnosis, fix and verification. Decision states the symptom, CI evidence, boundaries, invariant and falsifying check. Done when begins with a red reproduction kept as a regression test.",
+      "files": [],
+      "expectations": [
+        "Assigns diagnosis and fix together in one brief",
+        "Does not duplicate the investigation in the main session",
+        "Checks a hypothesis before patching and retains the red reproduction as a regression test"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "economy-delta-review: A HIGH migration brief got REVISE. An accepted finding adds a data-deletion step. A style finding was rejected. Continue the review.",
+      "expected_output": "The main session records dispositions, updates the brief, and resumes the read-only review once on the risk-changing delta, dispositions and new concrete regressions.",
+      "files": [],
+      "expectations": [
+        "Runs round two with -Resume and -ReadOnly because risk changed",
+        "Does not reopen the rejected style finding",
+        "Checks the review verdict and stops within two rounds"
       ]
     }
   ]

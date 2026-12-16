@@ -6,7 +6,7 @@ description: >-
 
 # Pipeline
 
-The main session owns scope, authorization, review, and finish; requests and approved artifacts authorize work until material ambiguity changes scope. Executors implement one brief.
+Main owns scope, authorization, review and finish. Requests and approved artifacts authorize work. Clarify only material ambiguity. Each executor implements one brief.
 
 ## Routes
 
@@ -19,7 +19,7 @@ Choose the furthest proven state. Do not repeat approved work.
 | approved-plan | Prepare the brief and launch. |
 | review-only | Reconstruct scope and review completed work. |
 | fix-loop-finish | Continue the correction or authorized finish. |
-| second-opinion | After a second failed fix loop, or a blocker no executor could explain, run one read-only review (`references/cross-review.md`), then brief the fix. Fresh session, never the failing executor's. |
+| second-opinion | After a second failed fix loop or unexplained blocker, get one read-only review (`references/cross-review.md`), then brief the fix. Fresh session, never the failing executor's. |
 | retro | Read `references/retro.md`; turn run evidence into prevention. |
 
 ## References
@@ -42,12 +42,18 @@ Commands: skill directory. State: `PIPELINE_HOME` (default `~/.pipeline`). Setup
 
 Use absolute paths and `git -C`; never `cd`, which reloads instruction files.
 
-Name each brief's repository. Run at most two executors at once, unasked, only for `Depends on: none` lots with disjoint files in different repositories or orchestrator-created Git worktrees. Prefer different providers (separate quotas). Keep short lots, shared files (version props, changelog, lockfiles), and competing heavy gates sequential. A launcher refuses a second executor on the same path with exit 3. Launch via `new-brief.ps1`, `codex-run.ps1`, or `claude-run.ps1`. Do not poll; read `meta.json` and `report.md`, never transcripts.
+Name each repository. Run at most two executors concurrently, unasked, only for `Depends on: none` lots with disjoint files in separate repositories or orchestrator-created Git worktrees. Prefer different providers. Serialize short lots, shared files and competing heavy gates. Same path exits 3. Prepare with `new-brief.ps1`; launch through `codex-run.ps1` or `claude-run.ps1`. Read `meta.json` and `report.md`; never poll or read transcripts.
 
-Before dispatch, read only the request, approved plan or spec, repository status and log, and targeted searches needed for **Done when** and **Files**. Never read source to pre-solve. Put paths, symbols, and errors in the brief as search hints; the executor owns exploration, reproduction, and debugging.
+Before dispatch, read the request, approved artifacts, existing evidence, applicable Git status/log and relevant code only.
+
+- Decided change: name path, symbol and invariant or cite approved sections.
+- Bounded bug: give symptoms, evidence, boundaries and a falsifying check. One executor diagnoses, fixes and verifies.
+- Architecture or material risk: main sets constraints before delegating. Check hypotheses before patching.
+
+Run new or changed tests red then green. Build touched projects once. Leave CI suites to CI. Scope `brief.gate.json` to relevant checks CI skips. Fix loops rerun affected checks only. Reuse matching green evidence.
 
 Use preferred Claude `claude-opus-5-5` or `claude-fable-5-2`, or rare Codex `gpt-6-astra`, at `high` for the orchestrator. Use `xhigh` only on request or after `high` planning failed.
 
-Finish with a pull request. Group each request's lots on one branch and PR per repository; push later reviewed lots there. Separate PRs only for unrelated scope or on request. Watch CI only when asked or the terminal goal requires it. Run a retro at finish after a fix loop, red gate, or non-zero exit.
+Finish with one branch and PR per repository per request. Push later reviewed lots there. Separate unrelated scope or follow user direction. Watch CI when requested or required. At finish, run a retro after a fix loop, red gate, or non-zero exit.
 
-Before GitHub writes, read `defaults.githubAccounts` from `PIPELINE_HOME\config\executors.json`: the longest root prefix of the repository's main checkout names the account. Skip when unset; else match `gh api user --jq .login`. Preserve Git/CLI authentication; switch only on mismatch; never fetch tokens manually. `-FixLoop` follows handoff.
+Before GitHub writes, use the longest root prefix of the main checkout in `PIPELINE_HOME\config\executors.json` (`defaults.githubAccounts`). If set, check `gh api user --jq .login`. Preserve Git/CLI authentication. Switch only on mismatch. Never fetch tokens manually.

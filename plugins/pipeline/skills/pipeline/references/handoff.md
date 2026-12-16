@@ -4,8 +4,8 @@
 
 | Risk | Work | Codex (preferred) | Claude |
 |---|---|---|---|
-| LOW | Narrow leaf code, docs, or nonsensitive configuration. | `gpt-6.1-terra` medium | `claude-haiku-5-5` medium |
-| MEDIUM | Cross-component, public, UI, dependency, or build work. | `gpt-6.2-sol` medium | `claude-sonnet-5-5` medium |
+| LOW | Narrow leaf code, mechanical edits, docs or nonsensitive configuration. | `gpt-6.1-terra` medium | `claude-haiku-5-5` medium |
+| MEDIUM | Substantive debugging, cross-component, public, UI, dependency or build work. | `gpt-6.2-sol` medium | `claude-sonnet-5-5` medium |
 | HIGH | Security, privacy, auth, migration, deletion, release, infrastructure, concurrency, or broad toolchain work. | `gpt-6.2-sol` high | `claude-opus-5-5` high |
 
 Defaults and overrides:
@@ -26,7 +26,7 @@ Cite post-launch files only from the run directory or repository.
 
 Proven device or API facts name their observed effect; otherwise mark them unverified.
 
-Codex lots forbid commits/pushes; Claude lots allow one commit, never pushes.
+Codex lots forbid commits and pushes. Claude lots allow one assigned commit and forbid pushes.
 
 Domain choices (preference kinds, categories, verdicts): quote spec line/path; never paraphrase.
 
@@ -44,7 +44,9 @@ A lot that replaces code compares old and new output on the same real inputs fro
 
 Dependency-adoption/namespace briefs list companions: PublicAPI files, test-project usings, doc examples/generators, version-pinned test expectations.
 
-Create `brief.md` with `new-brief.ps1`. Task caps: HIGH three, otherwise five. `briefWarnChars`: 6000. Include acceptance, allowed files, proven state, checks/logs, gate owner, `Depends on:` (`none`), approved-plan links, `Long steps:` (>9 minutes, with commands), `## Code economy` (ponytail v5.3.3, `7801d06`, re-pin `vendor\ponytail\SOURCE.md`). Launch only through:
+Anchor decisions to path, symbol and invariant. Bound diagnosis with evidence and a falsifying check. Escalate material contradictions or risk changes.
+
+Create `brief.md` with `new-brief.ps1`. Task caps: HIGH three, otherwise five. `briefWarnChars`: 6000. Include only needed paths or ranges. Name `Depends on:` (`none`) and `Long steps:` (>9 minutes, with commands). The brief embeds the report and Ponytail v5.3.3 summary (`7801d06`, re-pin `vendor\ponytail\SOURCE.md`).
 
 ```powershell
 pwsh -NoProfile -File "<skill-base>\bin\new-brief.ps1" -Repo <alias|path> -Topic <topic> -Risk <LOW|MEDIUM|HIGH> [-Executor <codex|claude>] [-Model <m>] [-Plan <path> -Tasks <range> | -Spec <path>] [-Issue <n> [-IssueJson <path>]] [-GateCommand <cmd>] [-GateOwner <executor|launcher>]
@@ -53,9 +55,11 @@ pwsh -NoProfile -File "<skill-base>\bin\codex-run.ps1" -Repo <alias|path> -Brief
 pwsh -NoProfile -File "<skill-base>\bin\claude-run.ps1" -Repo <alias|path> -Brief <brief> [-Model <claude-haiku-5-5|claude-sonnet-5-5|claude-opus-5-5>] -Effort <medium|high|xhigh> -TimeoutMinutes <n> [-MaxBudgetUsd <n>]
 ```
 
-Plan independently verifiable vertical slices across needed layers. Wide mechanical refactors: expand → batch-migrate → contract. Start bug Done when with a red reproduction kept as a regression test. Before dispatch, ensure allowed files reach every file the behaviour passes through. Measure before setting numeric targets. Find changed-output assertions in tests. Timeouts in minutes: LOW 30, MEDIUM 60, HIGH 90, executor plus gate under 115 minutes (Claude Code's Bash kills background commands at two hours). Launch from Bash with `run_in_background`, `timeout: 7200000`. Shorter parent timeouts kill launchers mid-run. Split longer work using `progress.md` and resume. UI reference screenshots: 360 px, 100% text, dark and light where available. Check larger-text overflow only at 130% by test without screenshots. Issue checklists prefill acceptance. `-DryRun` never calls `gh` (`-IssueJson` offline).
+Plan verifiable vertical slices. Wide refactors: expand → batch-migrate → contract. Keep a bug's red reproduction as a regression test. Confirm allowed files reach every file the behaviour passes through. Measure before setting numeric targets. Find changed-output assertions. Timeouts: LOW 30, MEDIUM 60, HIGH 90 minutes. Keep executor plus gate under 115 minutes (Claude Code's Bash stops background commands at two hours). In Bash use `run_in_background`, `timeout: 7200000`. Split longer work using `progress.md` and resume. UI reference screenshots: 360 px, 100% text, dark and light where available. Check text overflow at 130% by test without screenshots. Issue checklists prefill acceptance. `-DryRun` never calls `gh` (`-IssueJson` offline).
 
-Codex executors need `-FullAccess` for launches/resumes (Windows sandbox blocks NuGet, worktree Git, Docker). `-DryRun` shows arguments and lock without taking it. Launchers grant run-directory access for `progress.md`. Multi-task briefs maintain it as assigned, mirrored in `Checkpoint:`. Gate order: `-GateCommand`, `brief.gate.json`, before registry `fullGate`. `-GateCommand none` skips even on resume. `-GateTimeoutMinutes`: registry `gateTimeoutMinutes` or 20. `-SkipQuotaCheck` needs an explicit provider reading. `-Resume <id>` inherits recorded model/effort. Legacy metadata needs explicit originals. `-FixLoop <n>` requires resume. One loop, two max with stated high-assurance reasons (security, data, migration, release, concurrency). Prefer fresh small briefs when old context outweighs files.
+Codex launch/resume needs `-FullAccess` (Windows sandbox blocks NuGet, worktree Git, Docker). `-DryRun` previews arguments and lock status. Launchers grant `progress.md` access; multi-task reports mirror it in `Checkpoint:`.
+
+Gate order: `-GateCommand`, `brief.gate.json`, before registry `fullGate`. `-GateCommand none` skips even on resume. `-GateTimeoutMinutes`: registry `gateTimeoutMinutes` or 20. `-SkipQuotaCheck` needs an explicit provider reading. `-Resume <id>` inherits model/effort. Supply originals for legacy metadata. `-FixLoop <n>` requires resume. One loop, two max with stated high-assurance reasons (security, data, migration, release, concurrency). Prefer fresh briefs when old context outweighs files.
 
 For `gateOwner: "executor"` or `-GateOwner executor -GateCommand <cmd>` (p90 under 10 minutes), run `run-gate.ps1` once after edits and fix red. The launcher reads `brief.gate.json`, reuses untimed green/red `gate.json` matching command, cwd, `fingerprint` (`reused: true`), or reruns, retaining `gate.executor.json`. The launcher runs `fullGate` unless brief-assigned. Missing reports yield `STATUS: failed`, `reportSynthesized: true`. A target under `~/.claude` goes to a Codex executor because headless Claude refuses edits there as sensitive files. Skip Git for non-Git targets.
 

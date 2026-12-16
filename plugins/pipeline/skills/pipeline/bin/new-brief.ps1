@@ -209,11 +209,9 @@ foreach ($name in @('AGENTS.md', 'LICENSE', 'SOURCE.md')) {
 $ponytailSource = Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'SOURCE.md')
 $ponytailTag = [regex]::Match($ponytailSource, '(?m)^- Tag: (\S+)').Groups[1].Value
 $ponytailCommit = [regex]::Match($ponytailSource, '(?m)^- Commit: ([0-9a-f]{7})').Groups[1].Value
-# From the first paragraph through "Never cut:"; the H1 and the closing note stay out.
-$ponytailRules = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'AGENTS.md')), '(?ms)^(?!#)\S.*?^Never cut:[^\r\n]*').Value
-if (-not $ponytailTag -or -not $ponytailCommit -or -not $ponytailRules) { throw "vendored ponytail pin or ruleset unreadable in $ponytailDir" }
-# Its headings drop one level so Code economy stays a single brief section.
-$codeEconomy = "Ponytail $ponytailTag (``$ponytailCommit``) rules, vendored in the hub. Report what you skipped or did not check in the report's Risks line." + [Environment]::NewLine + [Environment]::NewLine + ((($ponytailRules -split '\r?\n') -replace '^## ', '### ') -join [Environment]::NewLine)
+$ponytailNeverCut = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'AGENTS.md')), '(?m)^Never cut:[^\r\n]+').Value
+if (-not $ponytailTag -or -not $ponytailCommit -or -not $ponytailNeverCut) { throw "vendored ponytail pin or protections unreadable in $ponytailDir" }
+$codeEconomy = "Ponytail $ponytailTag (``$ponytailCommit``) rules, vendored in the hub. Report what you skipped or did not check in the report's Risks line. Make the minimum complete diff: use existing patterns, skip unrequested features, options and abstractions, cover affected callers, and add focused tests for new logic." + [Environment]::NewLine + [Environment]::NewLine + $ponytailNeverCut
 
 $values = @{
     codeEconomy = $codeEconomy
@@ -239,7 +237,7 @@ $values = @{
     longSteps = 'none'
     logDir = $logDir
     gateOwner = $gateOwnerText
-    reportTemplate = $reportTemplate
+    reportTemplate = (Get-Content -Raw -LiteralPath $reportTemplate).Trim()
     commitPolicy = if ($Executor -eq 'codex') { 'Leave changes uncommitted; the reviewer commits.' } else { 'Commit only when assigned.' }
     topic = $Topic
     date = $date
