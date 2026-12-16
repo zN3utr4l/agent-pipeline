@@ -42,7 +42,7 @@ Commands: skill directory. State: `PIPELINE_HOME` (default `~/.pipeline`). Setup
 
 Use absolute paths and `git -C`; never `cd`, which reloads instruction files.
 
-Name each repository. Run at most two executors concurrently, unasked, only for `Depends on: none` lots with disjoint files in separate repositories or orchestrator-created Git worktrees. Prefer different providers. Serialize short lots, shared files and competing heavy gates. Same path exits 3. Prepare with `new-brief.ps1`; launch through `codex-run.ps1` or `claude-run.ps1`. Read `meta.json` and `report.md`; never poll or read transcripts.
+Name each repository. Launch eligible lots, even a single lot. Run up to four executors total with at most two heavy lots (HIGH, migrations or long gates). Parallel lots need `Depends on: none` and disjoint files in separate repositories or orchestrator-created Git worktrees. Prefer different providers. Serialize shared files. Same path exits 3. `heavyGate` queues only gates. Prepare with `new-brief.ps1` and launch through `codex-run.ps1` or `claude-run.ps1`. Read `meta.json` and `report.md` without polling or opening transcripts.
 
 Before dispatch, read the request, approved artifacts, existing evidence, applicable Git status/log and relevant code only.
 
@@ -52,7 +52,7 @@ Before dispatch, read the request, approved artifacts, existing evidence, applic
 
 Run new or changed tests red then green. Build touched projects once. Leave CI suites to CI. Scope `brief.gate.json` to relevant checks CI skips. Fix loops rerun affected checks only. Reuse matching green evidence.
 
-Use preferred Claude `claude-opus-5-5` or `claude-fable-5-2`, or rare Codex `gpt-6-astra`, at `high` for the orchestrator. Use `xhigh` only on request or after `high` planning failed.
+Use preferred Claude `claude-opus-5-5` or `claude-fable-5-2`, or rare Codex `gpt-6.3-astra`, at `high` for the orchestrator. Use `xhigh` only on request or after `high` planning failed.
 
 Finish with one branch and PR per repository per request. Push later reviewed lots there. Separate unrelated scope or follow user direction. Watch CI when requested or required. At finish, run a retro after a fix loop, red gate, or non-zero exit.
 

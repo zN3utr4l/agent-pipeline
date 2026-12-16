@@ -11,8 +11,7 @@
 Defaults and overrides:
 - Terra: screenshots, images, browser/app control, visual UI checks, up to MEDIUM.
 - Sol: multi-file code and debugging.
-- Astra (`gpt-6.2-astra`): only on user request or after stalled fix loops or days of work (whole-system independent review, root-cause analysis, hard redesign).
-  Use `high` or explain `xhigh`. Justify Astra in Known state. Weekly Codex quota cost far exceeds Sol's.
+- Astra (`gpt-6.3-astra` or `gpt-6.2-astra`): reserve for user requests, stalled fix loops, or hard redesigns. Fresh sessions default to `high` or accept `xhigh`. Justify Astra in Known state.
 - Haiku: mechanical edits, renames, docs.
 - Sonnet: UI and cross-component code.
 - Opus: HIGH and after a failed fix loop.
@@ -50,8 +49,8 @@ Create `brief.md` with `new-brief.ps1`. Task caps: HIGH three, otherwise five. `
 
 ```powershell
 pwsh -NoProfile -File "<skill-base>\bin\new-brief.ps1" -Repo <alias|path> -Topic <topic> -Risk <LOW|MEDIUM|HIGH> [-Executor <codex|claude>] [-Model <m>] [-Plan <path> -Tasks <range> | -Spec <path>] [-Issue <n> [-IssueJson <path>]] [-GateCommand <cmd>] [-GateOwner <executor|launcher>]
-pwsh -NoProfile -File "<skill-base>\bin\codex-run.ps1" -Repo <alias|path> -Brief <brief> [-Model <gpt-6.1-terra|gpt-6.2-sol|gpt-6.2-astra>] [-ReasoningEffort|-Effort <medium|high|xhigh>] -TimeoutMinutes <n> -FullAccess
-pwsh -NoProfile -File "<skill-base>\bin\codex-run.ps1" -Repo <alias|path> -Brief <request> -RunDir <dir> -ReadOnly [-Model <gpt-6.2-sol|gpt-6.2-astra>] [-ReasoningEffort <high|xhigh>] [-Resume <id>] -TimeoutMinutes 30
+pwsh -NoProfile -File "<skill-base>\bin\codex-run.ps1" -Repo <alias|path> -Brief <brief> [-Model <gpt-6.1-terra|gpt-6.2-sol|gpt-6.3-astra|gpt-6.2-astra>] [-ReasoningEffort|-Effort <medium|high|xhigh>] -TimeoutMinutes <n> -FullAccess
+pwsh -NoProfile -File "<skill-base>\bin\codex-run.ps1" -Repo <alias|path> -Brief <request> -RunDir <dir> -ReadOnly [-Model <gpt-6.2-sol|gpt-6.3-astra|gpt-6.2-astra>] [-ReasoningEffort <high|xhigh>] [-Resume <id>] -TimeoutMinutes 30
 pwsh -NoProfile -File "<skill-base>\bin\claude-run.ps1" -Repo <alias|path> -Brief <brief> [-Model <claude-haiku-5-5|claude-sonnet-5-5|claude-opus-5-5>] -Effort <medium|high|xhigh> -TimeoutMinutes <n> [-MaxBudgetUsd <n>]
 ```
 
@@ -59,16 +58,16 @@ Plan verifiable vertical slices. Wide refactors: expand → batch-migrate → co
 
 Codex launch/resume needs `-FullAccess` (Windows sandbox blocks NuGet, worktree Git, Docker). `-DryRun` previews arguments and lock status. Launchers grant `progress.md` access; multi-task reports mirror it in `Checkpoint:`.
 
-Gate order: `-GateCommand`, `brief.gate.json`, before registry `fullGate`. `-GateCommand none` skips even on resume. `-GateTimeoutMinutes`: registry `gateTimeoutMinutes` or 20. `-SkipQuotaCheck` needs an explicit provider reading. `-Resume <id>` inherits model/effort. Supply originals for legacy metadata. `-FixLoop <n>` requires resume. One loop, two max with stated high-assurance reasons (security, data, migration, release, concurrency). Prefer fresh briefs when old context outweighs files.
+Gate order: `-GateCommand`, `brief.gate.json` before registry `fullGate`. `-GateCommand none` skips even on resume. Gate timeout defaults to registry `gateTimeoutMinutes` or 20. `-SkipQuotaCheck` needs a provider reading. `-Resume <id>` inherits model/effort. Supply both originals for incomplete metadata. Conflicts exit 3. `-FixLoop <n>` requires resume. One loop, two max with stated high-assurance reasons (security, data, migration, release, concurrency). Prefer fresh briefs when context outweighs files.
 
-For `gateOwner: "executor"` or `-GateOwner executor -GateCommand <cmd>` (p90 under 10 minutes), run `run-gate.ps1` once after edits and fix red. The launcher reads `brief.gate.json`, reuses untimed green/red `gate.json` matching command, cwd, `fingerprint` (`reused: true`), or reruns, retaining `gate.executor.json`. The launcher runs `fullGate` unless brief-assigned. Missing reports yield `STATUS: failed`, `reportSynthesized: true`. A target under `~/.claude` goes to a Codex executor because headless Claude refuses edits there as sensitive files. Skip Git for non-Git targets.
+For `gateOwner: "executor"` or `-GateOwner executor -GateCommand <cmd>` (p90 under 10 minutes), run `run-gate.ps1` once with the current run directory after edits and fix red. The launcher reads `brief.gate.json`, reuses untimed green/red `gate.json` matching command, cwd and fingerprint (`reused: true`), or reruns and retains `gate.executor.json`. Missing reports yield `STATUS: failed`, `reportSynthesized: true`. A target under `~/.claude` goes to a Codex executor because headless Claude refuses edits there as sensitive files. Skip Git for non-Git targets.
 
 Retries select extracted failing files only; pathless failures, multi-command arrays and non-runner commands retain first results.
 
-`fullGate` arrays run in order; `heavyGate: true` serializes heavy runs, hand-run `run-gate.ps1` too. Launch with literal paths; the cockpit guard matches command text.
+`fullGate` arrays run in order. `heavyGate: true` queues gate execution within 115 minutes including retries. Exit 6 defers the gate. Replay with `run-gate.ps1` using the same lock directory and explicit command. Verify `gate.json` and preserve `meta.json`. Use literal launch paths for the cockpit guard.
 
 Follow SKILL.md's parallel rule; a busy path returns exit 3.
 
 ## Guard facts
 
-Claude autocompact 400k tokens, resume guard 150k. Codex autocompact 200k (effective window ~258k). Both providers/windows use `quotaCapPercent`/`quotaCapPercentResume` at 85. Claude counts own-model and unscoped windows. Fable never blocks Claude models. Codex counts all windows. Missing codeburn warns and skips. Failing installs count as unreadable. Claude refuses (4). Codex continues with an advisory. Exits: 0 success, 1 execution/report failure, 2 Claude authentication, 3 busy repository or mechanical/resume refusal, 4 quota refusal, 5 post-run gate failure/timeout, 75 Codex preflight/sandbox refusal, 124 executor deadline.
+Claude autocompact 400k tokens, resume guard 150k. Codex autocompact 200k (window ~258k). Quota caps default to 85. Explicit `-QuotaCapPercent` wins, then `quotaCapPercentResume` on resume, then `quotaCapPercent`. Claude counts own-model and unscoped windows. Fable never blocks Claude models. Codex counts all windows. Missing codeburn warns and skips. Unreadable quota blocks Claude (4). Codex advises. Exits include 0 success, 1 execution/report failure, 2 Claude authentication, 3 lock/mechanical/resume refusal, 4 quota refusal, 5 launcher gate failure, 6 deferred gate, 75 Codex preflight/sandbox, 124 deadline.

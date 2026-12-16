@@ -272,12 +272,48 @@ try {
     $api = (Get-ExecutorRegistry $root).Executors.'acme-api'
     Assert-True ($api.gateRetries -eq 0 -and $api.heavyGate -eq $true -and $api.commands.fullGate.Count -eq 2) 'Integration gates must be separate, heavy and unretried'
     Assert-True ((Get-GateTimeoutMinutes $api 20 $false) -eq 30 -and (Get-GateTimeoutMinutes $api 45 $true) -eq 45 -and (Get-GateTimeoutMinutes $null 20 $false) -eq 20) 'registry gate timeout not applied or not overridable'
-    # A hand-run heavy gate takes the machine lock; inside a launcher run it defers to the ancestor holding it.
-    $runGateText = Get-Content -Raw -LiteralPath $script
-    Assert-True ($runGateText.Contains("'.heavy-gate'") -and $runGateText.Contains('Test-AncestorProcess') -and $runGateText.Contains('Exit-RepoLock')) 'run-gate does not take the heavy gate lock'
-    $ancestorProbe = "& { . '$((Join-Path $root 'bin\RunCommon.ps1').Replace("'", "''"))'; Write-Output ((Test-AncestorProcess $PID).ToString() + '|' + (Test-AncestorProcess 999999).ToString()) }"
-    $ancestorResult = (& pwsh -NoProfile -Command $ancestorProbe 2>&1 | Out-String).Trim()
-    Assert-True ($ancestorResult -eq 'True|False') "ancestor check wrong: $ancestorResult"
+    . (Join-Path $PSScriptRoot 'fixtures\heavy-gate-holder.ps1')
+    $gateLocks = Join-Path $work 'manual-locks'
+    $gateTarget = Join-Path $root '.heavy-gate'
+    $heavyPath = Get-RepoLockPath $gateLocks $gateTarget
+    $repoPath = Get-RepoLockPath $gateLocks $api.repo
+    $heavyCommand = "if (-not (Test-Path -LiteralPath '$heavyPath') -or -not (Test-Path -LiteralPath '$repoPath') -or (Get-Location).Path -ne '$($api.repo)') { exit 98 }; exit 9"
+    $standaloneDir = Join-Path $work 'heavy-standalone'
+    $heavyArgs = @('-Repo', 'acme-api', '-LockDir', $gateLocks, '-GateCommand', $heavyCommand)
+    $standalone = Invoke-RunGate ($heavyArgs + @('-RunDir', $standaloneDir, '-HeavyGateWaitMinutes', '0'))
+    Assert-True ($standalone.ExitCode -eq 9 -and -not (Test-Path $heavyPath) -and -not (Test-Path $repoPath)) "zero-wait manual gate did not run under both locks and preserve exit 9: $($standalone.Output)"
+
+    $sameRun = Join-Path $work 'active-executor'
+    $otherRun = Join-Path $work 'other-run'
+    $originalBriefDir = Join-Path $work 'original-brief'
+    New-Item -ItemType Directory -Path $originalBriefDir | Out-Null
+    @{command=$heavyCommand;owner='executor'} | ConvertTo-Json | Set-Content (Join-Path $originalBriefDir 'brief.gate.json')
+    $ancestorLock = Enter-RepoLock $gateLocks $api.repo $sameRun
+    try {
+        $blocked = Invoke-RunGate ($heavyArgs + @('-RunDir', $otherRun, '-HeavyGateWaitMinutes', '0'))
+        Assert-True ($blocked.ExitCode -eq 3 -and $blocked.Output -match 'repository.*busy' -and -not (Test-Path (Join-Path $otherRun 'gate.json'))) 'manual gate bypassed a same-repo executor'
+        $previousLockDir = $env:PIPELINE_RUN_LOCK_DIR
+        $previousBriefDir = $env:PIPELINE_RUN_BRIEF_DIR
+        try {
+            $env:PIPELINE_RUN_LOCK_DIR = $gateLocks
+            $env:PIPELINE_RUN_BRIEF_DIR = $originalBriefDir
+            $owned = Invoke-RunGate @('-Repo', 'acme-api', '-RunDir', $sameRun, '-HeavyGateWaitMinutes', '0')
+        }
+        finally {
+            $env:PIPELINE_RUN_LOCK_DIR = $previousLockDir
+            $env:PIPELINE_RUN_BRIEF_DIR = $previousBriefDir
+        }
+        Assert-True ($owned.ExitCode -eq 9 -and (Get-Content -Raw (Join-Path $sameRun 'gate.json') | ConvertFrom-Json).command -ceq $heavyCommand -and
+            -not (Test-Path $heavyPath) -and (Get-RepoLockState $gateLocks $api.repo).Owner.pid -eq $PID) 'executor-owned gate lost its original sidecar or launcher repository lock'
+    }
+    finally { Exit-RepoLock $ancestorLock }
+
+    $busyDir = Join-Path $work 'manual-busy'
+    $busy = Invoke-WithHeavyGateHolder $script ($heavyArgs + @('-RunDir', $busyDir, '-HeavyGateWaitMinutes', '0')) $root $gateLocks -KeepHolder
+    Assert-True ($busy.ExitCode -eq 3 -and $busy.Output.Contains("heavy gate busy: another heavy-gate run holds the machine lock (run short-lived-holder, pid $($busy.HolderPid))") -and
+        $busy.Output -notmatch 'heavy gate: waiting' -and -not $busy.LockReleased -and -not (Test-Path $repoPath) -and -not (Test-Path (Join-Path $busyDir 'gate.json'))) 'busy zero-wait gate lost exclusion or leaked its repository lock'
+    $wait = Invoke-WithHeavyGateHolder $script ($heavyArgs + @('-RunDir', (Join-Path $work 'manual-wait'))) $root $gateLocks
+    Assert-True ($wait.ExitCode -eq 9 -and $wait.Output -match 'heavy gate: waiting' -and $wait.LockReleased -and -not (Test-Path $repoPath)) 'manual gate failed to wait, run and release both locks'
 
     # --- Failure extraction from fixture logs: vitest, flutter, hub pwsh tests; cap and override.
     $cross = [char]0x00D7

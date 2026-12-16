@@ -41,11 +41,39 @@ $logTopic = 'zz-test-new-brief-' + [guid]::NewGuid()
 $logDir = Join-Path $root "logs\pipeline\$logTopic"
 $previousOutputEncoding = [Console]::OutputEncoding
 $previousInputEncoding = [Console]::InputEncoding
+$originalPath = $env:PATH
 
 try {
     $utf8Encoding = [Text.UTF8Encoding]::new($false)
     [Console]::OutputEncoding = $utf8Encoding
     [Console]::InputEncoding = $utf8Encoding
+    $providerBin = Join-Path $work 'fixture-providers'
+    New-Item -ItemType Directory -Path $providerBin | Out-Null
+    Set-Content -LiteralPath (Join-Path $providerBin 'codex.cmd') -Encoding ascii -Value @'
+@echo off
+if not "%~1"=="exec" exit /b 99
+echo codex>"%PIPELINE_TEST_LOG_FILE%"
+:next
+if "%~1"=="" exit /b 99
+if "%~1"=="-o" (
+  echo STATUS: ready_for_review>"%~2"
+  exit /b 0
+)
+shift
+goto :next
+'@
+    Set-Content -LiteralPath (Join-Path $providerBin 'claude.cmd') -Encoding ascii -Value @'
+@echo off
+if "%~1"=="auth" (
+  echo {"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}
+  exit /b 0
+)
+echo claude>"%PIPELINE_TEST_LOG_FILE%"
+echo {"type":"result","is_error":false,"result":"STATUS: ready_for_review","session_id":"fixture-claude","num_turns":1}
+exit /b 0
+'@
+    Set-Content -LiteralPath (Join-Path $providerBin 'node.cmd') -Encoding ascii -Value '@exit /b 0'
+    $env:PATH = "$providerBin;$originalPath"
     Assert-True (Test-Path -LiteralPath $script) 'missing bin\new-brief.ps1'
     $templateText = Get-Content -Raw -LiteralPath $template
     $wordCount = (($templateText -split '\s+') | Where-Object { $_ }).Count
@@ -72,16 +100,19 @@ try {
         $chosen = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Risk','HIGH','-Executor',$override[0],'-Model',$override[1],'-DryRun')
         Assert-True ($chosen.ExitCode -eq 0 -and $chosen.Output.Contains('Executor: ' + $override[0] + ' `' + $override[1] + '`; effort `high`.')) 'explicit allowed model not rendered'
     }
-    foreach ($risk in @('LOW', 'MEDIUM', 'HIGH')) {
-        $astraDir = Join-Path $work "astra-$risk"
-        $astra = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Executor','codex','-Risk',$risk,'-Model','gpt-6.2-astra','-RunDir',$astraDir)
-        $astraBrief = Join-Path $astraDir 'brief.md'
-        Assert-True ($astra.ExitCode -eq 0 -and (Test-Path -LiteralPath $astraBrief) -and (Get-Content -Raw -LiteralPath $astraBrief).Contains('Executor: codex `gpt-6.2-astra`; effort `high`.')) "Astra brief missing model or default high effort at $risk"
+    foreach ($model in 'gpt-6.3-astra', 'gpt-6.2-astra') {
+        $astraArgs = @('-Repo','pipeline-tools','-Topic','model-policy','-Executor','codex','-Model',$model)
+        foreach ($risk in 'LOW', 'MEDIUM', 'HIGH') {
+            $astraDir = Join-Path $work "$model-$risk"
+            $astra = Invoke-NewBrief ($astraArgs + @('-Risk', $risk, '-RunDir', $astraDir))
+            $astraBrief = Join-Path $astraDir 'brief.md'
+            Assert-True ($astra.ExitCode -eq 0 -and (Test-Path -LiteralPath $astraBrief) -and (Get-Content -Raw -LiteralPath $astraBrief).Contains(('Executor: codex `{0}`; effort `high`.' -f $model))) "$model brief missing model or default high effort at $risk"
+        }
+        $astraXhigh = Invoke-NewBrief ($astraArgs + @('-Risk','LOW','-Effort','xhigh','-DryRun'))
+        Assert-True ($astraXhigh.ExitCode -eq 0 -and $astraXhigh.Output.Contains(('Executor: codex `{0}`; effort `xhigh`.' -f $model))) "$model brief ignored explicit xhigh effort"
+        $astraMedium = Invoke-NewBrief ($astraArgs + @('-Effort','medium','-DryRun'))
+        Assert-True ($astraMedium.ExitCode -ne 0 -and $astraMedium.Output.Contains("$model requires high or xhigh effort")) "$model brief must refuse medium effort with a reason"
     }
-    $astraXhigh = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Executor','codex','-Risk','LOW','-Model','gpt-6.2-astra','-Effort','xhigh','-DryRun')
-    Assert-True ($astraXhigh.ExitCode -eq 0 -and $astraXhigh.Output.Contains('Executor: codex `gpt-6.2-astra`; effort `xhigh`.')) 'Astra brief ignored explicit xhigh effort'
-    $astraMedium = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Executor','codex','-Model','gpt-6.2-astra','-Effort','medium','-DryRun')
-    Assert-True ($astraMedium.ExitCode -ne 0 -and $astraMedium.Output -match 'gpt-6\.2-astra requires high or xhigh effort') 'Astra brief must refuse medium effort with a reason'
     $invalidModels = @(@('codex','gpt-6-luna'),@('codex','gpt-6-astra'),@('codex','gpt-6-sol'),@('codex','gpt-6.2-nova'),@('codex','claude-opus-5-5'),@('claude','claude-opus-5'),@('claude','claude-sonnet-5'),@('claude','gpt-6.2-sol'))
     foreach ($invalid in $invalidModels) {
         $bad = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Executor',$invalid[0],'-Model',$invalid[1],'-DryRun')
@@ -96,7 +127,7 @@ try {
     try {
         $env:PATH = "$PSHOME;$env:SystemRoot\System32;$effortGit"
         foreach ($route in @(@('LOW','claude-haiku-5-5','medium'),@('MEDIUM','claude-sonnet-5-5','medium'),@('HIGH','claude-opus-5-5','high'))) {
-            foreach ($model in @('gpt-6.1-terra','gpt-6.2-sol','gpt-6.2-astra')) {
+            foreach ($model in @('gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra','gpt-6.2-astra')) {
                 $fallback = Invoke-NewBrief @('-Repo','pipeline-tools','-Topic','model-policy','-Executor','codex','-Risk',$route[0],'-Model',$model,'-DryRun')
                 Assert-True ($fallback.ExitCode -eq 0 -and $fallback.Output.Contains('Executor: claude `' + $route[1] + '`; effort `' + $route[2] + '`.')) "wrong no-Codex fallback: $model/$($route[0])"
             }
@@ -108,7 +139,7 @@ try {
     $sampleApp = Invoke-NewBrief @('-Repo', 'sample-app', '-Topic', 'probe', '-DryRun')
     Assert-True ($sampleApp.ExitCode -eq 0) 'sample-app brief dry run failed'
     Assert-True ($sampleApp.Output -notmatch 'test-executor-capabilities|Probe once|scope and fingerprint') 'rendered brief still requires probe or fingerprint'
-    Assert-True ($sampleApp.Output.Contains('Report each command with exit, count, and log. Do not rerun matching green evidence.')) 'brief evidence rule missing'
+    Assert-True ($sampleApp.Output.Contains('Report each command with exit, count, and log. Do not rerun matching green evidence. CI owns its suites.')) 'brief evidence rule missing'
     Assert-True ($sampleApp.Output -match '(?m)^Depends on: none\.\r?$') 'default dependency must be none'
     Assert-True ($sampleApp.Output -match '(?m)^Long steps: none\.\r?$') 'default long steps must be none'
     Assert-True (-not $sampleApp.Output.Contains('Repo notes:')) 'absent notes rendered a heading'
@@ -147,6 +178,30 @@ try {
     $hubCommand = "Gate owner: executor; after the last edit run ``pwsh -NoProfile -File '$root\bin\run-gate.ps1' -Repo '$logRepo' -RunDir '$root\runs\sample-log\$hubDate-gate-owner'`` once and fix red in context; the launcher reuses a matching green ``gate.json``."
     Assert-True ($hubBrief.ExitCode -eq 0 -and $hubBrief.Output.Contains($hubCommand)) "executor-owned gate command missing: $($hubBrief.Output)"
     Assert-True (-not $hubBrief.Output.Contains('run only targeted tests')) 'executor-owned brief keeps the launcher text'
+    $logRegistryPath = Join-Path $root 'config\executors.json'
+    $oldLogRegistry = Get-Content -Raw -LiteralPath $logRegistryPath
+    $logRegistry = $oldLogRegistry | ConvertFrom-Json
+    $logRegistry.executors.'sample-app'.logDir = '@runDir'
+    $logRegistry | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $logRegistryPath
+    $oldFixtureLog = $env:PIPELINE_TEST_LOG_FILE
+    try {
+        foreach ($provider in 'codex', 'claude') {
+            $logRun = Join-Path $work "$provider run"
+            $rendered = Invoke-NewBrief @('-Repo', 'sample-app', '-Topic', 'logs', '-Executor', $provider, '-RunDir', $logRun, '-GateOwner', 'launcher', '-GateCommand', 'none')
+            $renderedBrief = Join-Path $logRun 'brief.md'
+            $expectedLogs = Join-Path $logRun 'logs'
+            Assert-True ($rendered.ExitCode -eq 0 -and (Test-Path -LiteralPath $expectedLogs -PathType Container)) "$provider @runDir log directory missing: $($rendered.Output)"
+            $declaredLogs = [regex]::Match((Get-Content -Raw -LiteralPath $renderedBrief), '(?m)^Logs: `([^`]+)`\.').Groups[1].Value
+            Assert-True ($declaredLogs -eq $expectedLogs) "$provider @runDir brief rendered the wrong log path"
+            $env:PIPELINE_TEST_LOG_FILE = Join-Path $declaredLogs 'executor.log'
+            $logged = & pwsh -NoProfile -File (Join-Path $root "bin\$provider-run.ps1") -Repo sample-app -Brief $renderedBrief -RunDir $logRun -GateCommand none -SkipQuotaCheck 2>&1 | Out-String
+            Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $env:PIPELINE_TEST_LOG_FILE) -and (Get-Content -LiteralPath $env:PIPELINE_TEST_LOG_FILE) -eq $provider) "$provider fixture could not write to the brief's Logs path: $logged"
+        }
+    }
+    finally {
+        $env:PIPELINE_TEST_LOG_FILE = $oldFixtureLog
+        Set-Content -LiteralPath $logRegistryPath -Value $oldLogRegistry
+    }
     $opsBrief = Invoke-NewBrief @('-Repo', 'pipeline-tools', '-Topic', 'gate-owner', '-DryRun')
     Assert-True ($opsBrief.ExitCode -eq 0 -and $opsBrief.Output.Contains('Gate owner: executor; after the last edit run') -and $opsBrief.Output.Contains('bin\run-gate.ps1') -and $opsBrief.Output.Contains('Full gate: `pwsh -NoProfile -File tests\run-all.ps1`')) 'pipeline-tools parallel gate is not executor-owned'
     $pumpRunDir = Join-Path $work 'run-sample-log'
@@ -509,6 +564,7 @@ catch {
     $failures.Add($_.Exception.Message)
 }
 finally {
+    $env:PATH = $originalPath
     [Console]::OutputEncoding = $previousOutputEncoding
     [Console]::InputEncoding = $previousInputEncoding
     Remove-WorkDir $work

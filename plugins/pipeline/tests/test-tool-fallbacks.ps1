@@ -42,7 +42,27 @@ exit /b 0
     Assert-True ($meta.model -eq 'claude-opus-5-5' -and $meta.effort -eq 'high' -and $meta.repoPath -eq $registry.executors.'sample-app'.repo -and $meta.auth.verified) 'fallback lost identity or guards'
     Assert-True ((Get-Content -Raw (Join-Path $run 'report.md')).Contains('ready_for_review')) 'fallback report missing'
     $dry = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -GateCommand none -DryRun 2>&1 | Out-String
-    Assert-True ($LASTEXITCODE -eq 0 -and $dry.Contains('--model claude-sonnet-5-5') -and $dry.Contains('--agent pipeline:implementer') -and $dry.Contains('--plugin-dir')) 'dry fallback must select the namespaced plugin agent'
+    Assert-True ($LASTEXITCODE -eq 0 -and $dry.Contains('--model claude-sonnet-5-5') -and $dry.Contains('--effort medium') -and $dry.Contains('--agent pipeline:implementer') -and $dry.Contains('--plugin-dir')) 'default fallback must select Sonnet medium and the namespaced plugin agent'
+    $registry.defaults.codexModel = 'gpt-6.3-astra'
+    $registry | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $skill 'config\executors.json')
+    $registryFallback = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -GateCommand none -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $registryFallback.Contains('--model claude-opus-5-5') -and $registryFallback.Contains('--effort high')) 'registry-default Astra must fall back to Opus high'
+    $cliOverride = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -Model gpt-6.2-sol -GateCommand none -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $cliOverride.Contains('--model claude-sonnet-5-5') -and $cliOverride.Contains('--effort medium')) 'explicit Sol must override registry-default Astra'
+    Set-Content $brief 'Executor: codex `gpt-6.2-sol`; effort `medium`.'
+    $briefOverride = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -GateCommand none -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $briefOverride.Contains('--model claude-sonnet-5-5') -and $briefOverride.Contains('--effort medium')) 'brief model and effort must override registry-default Astra'
+    Set-Content $brief '# Fixture brief'
+    foreach ($model in @('gpt-6.3-astra', 'gpt-6.2-astra')) {
+        $astra = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -Model $model -GateCommand none -DryRun 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0 -and $astra.Contains('--model claude-opus-5-5') -and $astra.Contains('--effort high')) "fresh $model must fall back to Claude Opus high: $astra"
+    }
+    $xhigh = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -Model gpt-6.3-astra -ReasoningEffort xhigh -GateCommand none -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $xhigh.Contains('--model claude-opus-5-5') -and $xhigh.Contains('--effort xhigh')) 'Astra fallback must preserve explicit xhigh effort'
+    $invalid = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -Model gpt-6.3-astra -ReasoningEffort medium -GateCommand none -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 1 -and $invalid.Contains('gpt-6.3-astra requires high or xhigh effort')) 'Astra fallback must reject explicit medium effort'
+    $readOnly = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -Model gpt-6.3-astra -ReadOnly -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 75 -and $readOnly.Contains('a read-only review cannot fall back to Claude')) 'read-only Codex review must not change provider'
     Set-Content $brief 'Executor: codex `gpt-6.2-sol`; effort `high`.'
     $briefFallback = & pwsh -NoProfile -File (Join-Path $skill 'bin\codex-run.ps1') -Repo sample-app -Brief $brief -GateCommand none -DryRun 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $briefFallback.Contains('--model claude-opus-5-5') -and $briefFallback.Contains('--effort high')) 'provider fallback lost the brief effort'

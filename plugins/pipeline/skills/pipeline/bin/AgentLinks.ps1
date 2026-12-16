@@ -118,12 +118,12 @@ function Get-SkillSources([string]$ClaudeHome, [string[]]$ActivePluginDirectory)
     }
 }
 
-function Resolve-SkillResource([string]$Token, [string]$Source, [string]$Document, [hashtable]$Sources) {
+function Resolve-SkillResource([string]$Token, [string]$Source, [string]$Document, [hashtable]$Sources, [bool]$AllowProjectRelative) {
     $tokenPath = $Token.Trim([char[]]'"''').Replace('\','/')
     $root = $Source; $relative = $tokenPath; $sibling = $null
     if ($tokenPath -match '^(?:<SKILL_DIR>|\$\{CLAUDE_SKILL_DIR\})/(.+)$') { $relative = $Matches[1] }
     elseif ($tokenPath -match '^<MEDIA_DIR>/(.+)$') { $sibling='media-use'; $relative=$Matches[1] }
-    elseif ($tokenPath -match '^skills/([^/]+)/(.+)$') { $sibling=$Matches[1]; $relative=$Matches[2] }
+    elseif ($tokenPath -match '^(?:skills|<SKILLS>)/([^/]+)/(.+)$') { $sibling=$Matches[1]; $relative=$Matches[2] }
     elseif ($tokenPath -match '^(?:\.\./)+([^/]+)/(.+)$' -and $Sources.ContainsKey($Matches[1])) { $sibling=$Matches[1]; $relative=$Matches[2] }
     elseif ([IO.Path]::IsPathRooted($tokenPath) -or $tokenPath.StartsWith('$')) { return @{external=$true} }
     if ($sibling) {
@@ -131,7 +131,9 @@ function Resolve-SkillResource([string]$Token, [string]$Source, [string]$Documen
         $root = $Sources[$sibling]
         if ($root -eq $Source) { $sibling=$null }
     }
-    if (-not $sibling -and $relative -match '^(?:\.\./)+(scripts/[^<>]+)$') { $relative=$Matches[1] }
+    $projectRelative = $AllowProjectRelative -and $relative -eq $tokenPath -and $tokenPath -notmatch '^[~<%]|:|(?:^|/)\.\.(?:/|$)'
+    if (-not $sibling -and $relative -eq $tokenPath -and $relative -match '^(?:\.\./)+(scripts/[^<>]+)$') { $relative=$Matches[1] }
+    if ([IO.Path]::IsPathRooted($relative) -or $relative -match ':|(?:^|/)\.\.(?:/|$)') { return $null }
     $candidate = [IO.Path]::GetFullPath((Join-Path $root $relative))
     if (-not $sibling -and $relative -notmatch '/' -and -not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         $candidate = Join-Path $root "scripts/$relative"
@@ -139,14 +141,18 @@ function Resolve-SkillResource([string]$Token, [string]$Source, [string]$Documen
     if (-not $sibling -and -not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         $candidate = [IO.Path]::GetFullPath((Join-Path (Split-Path $Document) $relative))
     }
-    if (-not $candidate.StartsWith($root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $null }
+    if (-not $candidate.StartsWith($root + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { return $null }
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        if ($projectRelative) { return @{external=$true;projectRelative=$true} }
+        return $null
+    }
     return @{external=$false;path=$candidate;relative=[IO.Path]::GetRelativePath($root,$candidate);sibling=$sibling}
 }
 
 function Get-SkillPortability([string]$Source, [string[]]$VerifiedMcpServer = @(), [hashtable]$Sources = @{}) {
     if (@(Get-ChildItem -LiteralPath $Source -Recurse -Force | Where-Object LinkType).Count) { return @{status='unsupported:linked supporting tree'} }
     $edits = @(); $siblings = @{}; $notes = @(); $rootTokens = $false
-    $commandPattern = '(?<command>\b(?:python\d*|node|bash|sh|pwsh|powershell)\s+(?:(?:-[\w=-]+)\s+)*)(?<resource>"[^"\r\n]+\.(?:mjs|cjs|js|py|ps1|sh)"|''[^''\r\n]+\.(?:mjs|cjs|js|py|ps1|sh)''|(?:\$\{CLAUDE_SKILL_DIR\}|<SKILL_DIR>|<MEDIA_DIR>)[/\\][^\s\x60"''<>;|()]+\.(?:mjs|cjs|js|py|ps1|sh)|[^\s\x60"''<>;|()]+\.(?:mjs|cjs|js|py|ps1|sh))'
+    $commandPattern = '(?<command>\b(?:python\d*|node|bash|sh|pwsh|powershell)\s+(?:(?:-[\w=-]+)\s+)*)(?<resource>"[^"\r\n]+\.(?:mjs|cjs|js|py|ps1|sh)"|''[^''\r\n]+\.(?:mjs|cjs|js|py|ps1|sh)''|(?:\$\{CLAUDE_SKILL_DIR\}|<SKILLS>|<SKILL_DIR>|<MEDIA_DIR>)[/\\][^\s\x60"''<>;|()]+\.(?:mjs|cjs|js|py|ps1|sh)|[^\s\x60"''<>;|()]+\.(?:mjs|cjs|js|py|ps1|sh))'
     foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse -Force | Sort-Object FullName) {
         if ($file.Extension -notin '.md','.ps1','.py','.js','.mjs','.cjs','.sh') { continue }
         if ($file.Length -gt 2MB) { return @{status="unsupported:oversized resource $($file.Name)"} }
@@ -155,8 +161,9 @@ function Get-SkillPortability([string]$Source, [string[]]$VerifiedMcpServer = @(
         $rootTokens = $rootTokens -or $text.Contains('${CLAUDE_SKILL_DIR}') -or $text.Contains('<SKILL_DIR>') -or $text.Contains('<MEDIA_DIR>')
         $developmentFile = $relative -match '(?:^|/)(?:tests?|test-corpus|fixtures)(?:/|$)|\.test\.[^.]+$'
         $optionalFile = $text.Substring(0,[Math]::Min(1600,$text.Length)) -match '(?im)^.*(?:temporary workaround.*standalone|optional.*standalone|^#.*optional)'
-        $sections = @(); $frontmatter = $false; $fence = $null
+        $sections = @(); $frontmatter = $false; $fence = $null; $fenceDelimiter = $null
         $lines = $text -split '\r?\n'
+        $allowProjectRelative = $false
         for ($index=0; $index -lt $lines.Count; $index++) {
             $line = $lines[$index]; $where = "${relative}:$($index+1)"
             if ($file.Extension -eq '.md') {
@@ -166,9 +173,18 @@ function Get-SkillPortability([string]$Source, [string[]]$VerifiedMcpServer = @(
                     elseif ($line -match '^\s*(?:allowed-tools|tools)\s*:') { return @{status="unsupported:${where}: required tool frontmatter $($line.Trim())"} }
                     continue
                 }
-                if ($line -match '^\s*(?:\x60{3,}|~{3,})(\w*)') {
-                    $fence = if ($null -eq $fence) { $Matches[1] } else { $null }
-                    continue
+                if ($line -match '^\s*(?<delimiter>\x60{3,}|~{3,})(?<info>.*)$') {
+                    $delimiter = $Matches['delimiter']
+                    $info = $Matches['info'].Trim()
+                    if ($null -eq $fence) {
+                        $fenceDelimiter = $delimiter
+                        $fence = ($info -split '\s+', 2)[0]
+                        continue
+                    }
+                    if ($delimiter.StartsWith($fenceDelimiter) -and -not $info) {
+                        $fence = $null
+                        continue
+                    }
                 }
                 if ($null -eq $fence -and $line -match '^(#{1,6})\s+(.+)') {
                     $depth=$Matches[1].Length; $heading=$Matches[2]
@@ -176,10 +192,14 @@ function Get-SkillPortability([string]$Source, [string[]]$VerifiedMcpServer = @(
                     $sections+=@{depth=$depth;development=($heading -match '\b(?:development|developer|maintainer|per-fixture|test.corpus)\b|how to grade your own');optional=($heading -match '\b(?:optional|fallback|alternative)\b')}
                 }
                 if ($developmentFile -or @($sections | Where-Object development).Count) { continue }
+                if ($null -eq $fence -and $line -cmatch '^ {0,3}<!--[ \t]*skill-scripts:[ \t]*relative-ok[ \t]*,[ \t]*[^ \t].*-->[ \t]*$') {
+                    $allowProjectRelative = $true
+                    continue
+                }
                 if ($null -ne $fence -and $line -match '^\s*(?:#|//|/\*|\*)') { continue }
                 $optional = $optionalFile -or @($sections | Where-Object optional).Count -gt 0 -or ($line -match '\boptional\b' -and $line -notmatch '\bnot\s+optional\b|\bmandatory\b')
-                $withoutRoot = $line.Replace('${CLAUDE_SKILL_DIR}','')
-                $runtime = $withoutRoot -cmatch '\bCLAUDE_[A-Z_]+|mcp__|\$\.process|\$\.session|~[/\\]\.claude'
+                $runtimeText = $line.Replace('${CLAUDE_SKILL_DIR}','') -creplace '\x60~[/\\]\.claude[^\x60]*(?:\.{3}|…)\x60',''
+                $runtime = $runtimeText -cmatch '\bCLAUDE_[A-Z_]+|mcp__|\$\.process|\$\.session|~[/\\]\.claude'
                 $runtime = $runtime -or $line -match '(?i)\b(?:must|required?|only|invoke|call|use)\b.{0,60}\b(?:Bash|Read|Grep|Task)\s+tool\b|\b(?:requires? Claude|Claude(?: Code)?[- ]only|Claude (?:Code )?runtime)\b'
                 if ($runtime -and -not $optional) { return @{status="unsupported:${where}: required Claude runtime/tool instruction $($line.Trim().Substring(0,[Math]::Min(140,$line.Trim().Length)))"} }
                 foreach ($match in [regex]::Matches($line,'(?i)\b(?:MCP\s+server|server\s+MCP)\s+[\x60"'']([a-z0-9_-]+)[\x60"'']')) {
@@ -194,13 +214,16 @@ function Get-SkillPortability([string]$Source, [string[]]$VerifiedMcpServer = @(
                 $commands+=@([regex]::Matches($line,$directPattern) | Where-Object { $direct=$_; -not @($commands | Where-Object { $direct.Index -ge $_.Index -and $direct.Index -lt ($_.Index+$_.Length) }).Count })
                 foreach ($match in $commands) {
                     $token=$match.Groups['resource'].Value
-                    $resource=Resolve-SkillResource $token $Source $file.FullName $Sources
+                    $resource=Resolve-SkillResource $token $Source $file.FullName $Sources $allowProjectRelative
                     if (-not $resource -and $line -match '^\s*>\s*Illustrative:') {
                         $notes+="Illustrative command in ${where} references missing resource ${token}; do not execute it. Follow the documented alternative only after verifying its prerequisites."
                         continue
                     }
                     if (-not $resource) { return @{status="unsupported:${where}: executable resource not found: $token"} }
-                    if ($resource.external) { continue }
+                    if ($resource.external) {
+                        if ($resource.ContainsKey('projectRelative')) { $notes+="Project script in ${where}: resolve ${token} from the documented project directory and verify it before running." }
+                        continue
+                    }
                     if ($resource.sibling) { $siblings[$resource.sibling]=$Sources[$resource.sibling] }
                     $edits+=@{file=$relative;line=$index;before=$match.Value;command=$match.Groups['command'].Value;relative=$resource.relative;sibling=$resource.sibling}
                 }

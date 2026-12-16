@@ -73,7 +73,9 @@ The optional user registry merges over the bundled registry recursively. User pr
 }
 ```
 
-`repo` is an absolute checkout path. `github` is the GitHub `owner/repository` slug. `commands` declares targeted checks, analysis, regeneration, the full gate, and E2E for the brief. Use `none` to mark an unavailable check. A `fullGate` array runs in order. `gateOwner`, `gateRetries`, `gateTimeoutMinutes`, and `heavyGate` control full gate ownership, retries, deadlines, and the shared heavy gate lock. `logDir` is relative to the checkout, and `briefNotes` add repository instructions to a brief. Repositories that need extra writable directories or a Flutter SDK can set `writableRoots` and `flutterSdk` in their user entry.
+`repo` is an absolute checkout path. `github` is the GitHub `owner/repository` slug. `commands` declares targeted checks, analysis, regeneration, the full gate, and E2E for the brief. Use `none` to mark an unavailable check. A `fullGate` array runs in order. `gateOwner`, `gateRetries`, `gateTimeoutMinutes`, and `heavyGate` control full gate ownership, retries, deadlines, and the shared heavy gate lock. `briefNotes` adds repository instructions to a brief. Repositories that need extra writable directories or a Flutter SDK can set `writableRoots` and `flutterSdk` in their user entry.
+
+Set `"logDir": "@runDir"` to write the brief's Logs path as `<RunDir>\logs`. Keep the run directory outside `node_modules` to retain logs through dependency reinstalls. A checkout-relative value such as `build\pipeline` keeps using `<repo>\build\pipeline\<Topic>`.
 
 An explicit alias uses its configured `repo`. If `repo` is omitted or set to `null`, the origin of the current checkout must match the alias's GitHub slug. When passed a path, the launcher first checks registered checkout paths, including a worktree's main checkout, then matches the GitHub origin slug, and finally uses the lowercase main checkout name as the alias. Registry aliases start with an ASCII letter or digit and can contain lowercase letters, digits, dots, hyphens, and underscores. Non-Git targets work without an inferred GitHub identity. The state directory's legacy `config/projects.json` is also supported.
 
@@ -81,11 +83,21 @@ An explicit alias uses its configured `repo`. If `repo` is omitted or set to `nu
 
 ## Usage and verification
 
+Fresh Codex runs select the model from the CLI, then the brief, then the registry defaults. Astra (`gpt-6.3-astra` or `gpt-6.2-astra`) defaults to `high` and accepts `xhigh`. If Codex is unavailable, an eligible fresh run maps `high` and `xhigh` to Claude Opus and `medium` to Claude Sonnet. A resume keeps the recorded model and effort. Supply both original values if either is missing. An explicit conflict exits 3. Explicit `-QuotaCapPercent` takes precedence over `quotaCapPercentResume` on resume, followed by `quotaCapPercent`.
+
+With `heavyGate: true`, executors on different paths can overlap. Only running gates hold the shared heavy lock. Both launchers reserve time for the configured gate attempts within 115 minutes of startup. A deferred gate exits 6 and records the command and reason in `gate.json` and `meta.json`. A failed launcher gate exits 5.
+
+To replay a deferred gate, use `run-gate.ps1 -Repo <repo> -RunDir <dir>`. Pass the same `-GateCommand` if it was explicit and the same `-LockDir` if it was customized. The manual command holds the repository lock, waits up to 30 minutes for the heavy lock and accepts `-HeavyGateWaitMinutes 0` for one immediate try. Busy locks exit 3. The command's own exit code passes through. Confirm recovery from an untimed green `gate.json` with the expected command, repository working directory and current source fingerprint. Keep the original `meta.json` as the launcher record.
+
+Codex records `execRejections` in its summary and metadata. One command-start rejection can clear the sandbox flag when the attempt exits 0 and produces a fresh report starting with `STATUS: ready_for_review`. Setup and provisioning errors, repeated rejections and missing or stale reports still block. A blocked attempt with executor exit 0 exits 75.
+
 ### Repeatable Codex skill sync
 
 `bin/setup-codex-home.ps1 -SyncSkillsOnly` uses the existing sync code in `AgentLinks.ps1`. `-DryRun -PlanPath <file>` shows provenance and portability. `-ApplyPlan <file>` rechecks the observations before editing. `-ActivePluginDirectory <dirs>` adds only explicitly active directories. Enabled plugins follow their current `installPath`. Regular directories and unknown links are conflicts. The 21 video mirrors named by the policy can be adopted only with `-AdoptSkill <names>`, with backups of both roots outside skill discovery. `-VerifiedMcpServer <names>` records the reviewer's attestation after verification. Refresh and `-Rollback` preserve concurrent changes. Use fixture home parameters in tests. The legacy setup keeps its existing callers. [Migration commands and limits](../cockpit/codex/README.md#skill-refresh-and-portability).
 
 Classification distinguishes runtime instructions, frontmatter, usage comments, and development examples. Projections resolve only existing resources of the skill and its installed siblings, preserving relative imports and concurrent edit checks. Optional MCP tools and missing illustrative commands remain explicitly unverified. Missing runtime dependencies are excluded. Regenerate plans from the previous adapter before applying them. Portability checks leave credentials, providers, and external toolchains unverified.
+
+Use `<SKILLS>/<name>/<script>` for an installed sibling's script. For a script supplied by the consuming project, put `<!-- skill-scripts: relative-ok, run inside the project checkout -->` in the Markdown body before the example command, outside code fences. The adapter leaves such paths relative and records a note to verify them from the documented checkout. Skill-owned scripts must exist and paths cannot traverse out of their roots.
 
 ### Fixes from October 15, 2026
 

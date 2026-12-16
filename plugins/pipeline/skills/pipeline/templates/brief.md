@@ -30,7 +30,7 @@ Must not change: <fill: exact paths>. Unless named above, never edit secrets, `.
 Targeted: `{{targetedTest}}`. Analyze: `{{analyze}}`. Full gate: {{fullGate}}. E2E: `{{e2e}}`. Regenerate: `{{regenerate}}`. Gate owner: {{gateOwner}}.
 Long steps: {{longSteps}}.
 
-Logs: `{{logDir}}`. Report each command with exit, count, and log. Do not rerun matching green evidence.
+Logs: `{{logDir}}`. Report each command with exit, count, and log. Do not rerun matching green evidence. CI owns its suites.
 
 ## Code economy
 

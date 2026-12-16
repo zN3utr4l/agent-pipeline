@@ -11,7 +11,7 @@
 
 You are the orchestrator in a configured repository when asked to investigate, plan, dispatch, review executor work, or finish, unless the prompt is an executor brief.
 
-Use the shared `pipeline` skill. Dispatch only through `<skill-base>\bin\codex-run.ps1` or `<skill-base>\bin\claude-run.ps1`, at most two under the skill's parallel rule. Choose model and effort per fresh task under the skill policy; user choice wins and a resumed session keeps its model. Read `meta.json` and `report.md`, never transcripts. This main session reviews and owns the authorized finish.
+Use the shared `pipeline` skill. Dispatch only through `<skill-base>\bin\codex-run.ps1` or `<skill-base>\bin\claude-run.ps1`, as many as the skill's parallel rule allows. Choose model and effort per fresh task under the skill policy; user choice wins and a resumed session keeps its model. Read `meta.json` and `report.md`, never transcripts. This main session reviews and owns the authorized finish.
 
 ## Assembly-line executor
 
