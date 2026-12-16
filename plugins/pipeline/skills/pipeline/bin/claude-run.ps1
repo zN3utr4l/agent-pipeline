@@ -47,6 +47,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$launchedAt = [DateTime]::UtcNow
 
 . (Join-Path $PSScriptRoot 'RunCommon.ps1')
 $SkillRoot = Get-PipelineSkillRoot
@@ -355,7 +356,6 @@ if ($DryRun) {
 
 $heavyGate = $null -ne $repoInfo.Entry -and $null -ne $repoInfo.Entry.PSObject.Properties['heavyGate'] -and $repoInfo.Entry.heavyGate -eq $true
 $heavyGateTarget = Join-Path $HubRoot '.heavy-gate'
-$heavyLock = $null
 $deviceLocks = [Collections.Generic.List[object]]::new()
 $repoLock = Enter-RepoLock $LockDir $repoInfo.Path $RunDir
 if (-not $repoLock.Acquired) {
@@ -379,17 +379,6 @@ foreach ($serial in @(Get-BriefDevices $Brief)) {
     }
     $deviceLocks.Add($deviceLock)
     if ($deviceLock.State.Status -eq 'stale') { Write-Output "warning: stale device lock taken over: $serial ($($deviceLock.State.Path))" }
-}
-if ($heavyGate) {
-    $heavyLock = Enter-RepoLock $LockDir $heavyGateTarget $RunDir
-    if (-not $heavyLock.Acquired) {
-        $owner = $heavyLock.State.Owner
-        $busyRun = if ($owner) { $owner.runDir } else { 'unknown' }
-        $busyPid = if ($owner) { $owner.pid } else { 'unknown' }
-        Write-Output "heavy gate busy: another heavy-gate run holds the machine lock (run $busyRun, pid $busyPid)"
-        exit 3
-    }
-    if ($heavyLock.State.Status -eq 'stale') { Write-Output "warning: stale heavy gate lock taken over: $($heavyLock.State.Path)" }
 }
 $resumeProgress = $null
 if ($null -ne $resumeBaseline) {
@@ -462,6 +451,8 @@ if (-not $authOkay) {
 }
 
 $info = New-ClaudeProcessInfo $arguments
+$info.Environment['PIPELINE_RUN_LOCK_DIR'] = [IO.Path]::GetFullPath($LockDir)
+$info.Environment['PIPELINE_RUN_BRIEF_DIR'] = [IO.Path]::GetDirectoryName($Brief)
 $process = [Diagnostics.Process]::new()
 $process.StartInfo = $info
 Invoke-TaskUsage $HubRoot $RunDir 'start' | Write-Output
@@ -575,11 +566,18 @@ if ($null -ne $resumeProgress -and $meta.reportPresent) {
 }
 $meta.gate = $null
 if ($meta.wrapperExitCode -eq 0 -and (Test-GateEnabled $selectedGate)) {
-    $meta.gate = Invoke-LauncherGate $selectedGate $repoInfo.Path $RunDir $GateTimeoutMinutes (Get-GateFailurePattern $repoInfo.Entry) ([IO.Path]::GetDirectoryName($Brief)) (Get-GateRetries $repoInfo.Entry $registry.Defaults)
-    $reusedNote = if ($meta.gate.reused) { ' (reused)' } else { '' }
-    $flakyNote = if (($meta.gate -is [Collections.IDictionary] -and $meta.gate.Contains('flaky') -or $null -ne $meta.gate.PSObject.Properties['flaky']) -and $meta.gate.flaky) { " (flaky: green on retry $(@($meta.gate.attempts).Count - 1); $(@($meta.gate.attempts[0].failures).Count) failures first)" } else { '' }
-    Write-Output "gate: exit $($meta.gate.exitCode)$flakyNote$reusedNote"
-    if ($meta.gate.timedOut -or $meta.gate.exitCode -ne 0) { $meta.wrapperExitCode = 5 }
+    $heavyGateArgs = if ($heavyGate) { @{ HeavyGateTarget = $heavyGateTarget; LockDir = $LockDir; LaunchedAt = $launchedAt } } else { @{} }
+    $meta.gate = Invoke-LauncherGate $selectedGate $repoInfo.Path $RunDir $GateTimeoutMinutes (Get-GateFailurePattern $repoInfo.Entry) ([IO.Path]::GetDirectoryName($Brief)) (Get-GateRetries $repoInfo.Entry $registry.Defaults) @heavyGateArgs
+    if ($meta.gate -is [Collections.IDictionary] -and $meta.gate.Contains('deferred')) {
+        $meta.wrapperExitCode = 6
+        Write-Output "gate: deferred ($($meta.gate.reason); run run-gate.ps1)"
+    }
+    else {
+        $reusedNote = if ($meta.gate.reused) { ' (reused)' } else { '' }
+        $flakyNote = if (($meta.gate -is [Collections.IDictionary] -and $meta.gate.Contains('flaky') -or $null -ne $meta.gate.PSObject.Properties['flaky']) -and $meta.gate.flaky) { " (flaky: green on retry $(@($meta.gate.attempts).Count - 1); $(@($meta.gate.attempts[0].failures).Count) failures first)" } else { '' }
+        Write-Output "gate: exit $($meta.gate.exitCode)$flakyNote$reusedNote"
+        if ($meta.gate.timedOut -or $meta.gate.exitCode -ne 0) { $meta.wrapperExitCode = 5 }
+    }
 }
 if (-not $meta.reportPresent) {
     $cause = if ($meta.timedOut) { "deadline: the executor exceeded -TimeoutMinutes $TimeoutMinutes" }
@@ -606,11 +604,8 @@ finally {
     [void](Stop-RunJobs $RunDir $startedAt)
     Write-LineEndingSummary $repoInfo.Path $RunDir
     try {
-        try { if ($null -ne $heavyLock -and $heavyLock.Acquired) { Exit-RepoLock $heavyLock } }
-        finally {
-            try { foreach ($deviceLock in $deviceLocks) { Exit-RepoLock $deviceLock } }
-            finally { Exit-RepoLock $repoLock }
-        }
+        try { foreach ($deviceLock in $deviceLocks) { Exit-RepoLock $deviceLock } }
+        finally { Exit-RepoLock $repoLock }
     }
     finally { Set-RunExecutionState $false }
 }

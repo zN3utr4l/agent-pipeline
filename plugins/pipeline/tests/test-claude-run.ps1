@@ -378,20 +378,45 @@ exit /b 0
     Assert-True ($heavyDry.ExitCode -eq 0 -and $heavyDry.Output.Contains('heavy gate lock: busy') -and (Test-Path $heavyPath)) 'heavy dry run acquired or hid the lock'
     $heavyRun = Join-Path $work 'heavy-busy'
     $heavyBusy = Invoke-ClaudeRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyRun, '-SkipQuotaCheck', '-GateCommand', 'none')
-    Assert-True ($heavyBusy.ExitCode -eq 3 -and $heavyBusy.Output.Contains('heavy gate busy:') -and $heavyBusy.Output.Contains('held-run') -and -not (Test-Path $heavyRun)) 'heavy launch did not refuse a different repository owner'
-    Assert-True (-not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'heavy refusal leaked repository lock'
+    Assert-True ($heavyBusy.ExitCode -eq 0 -and (Test-Path (Join-Path $heavyRun 'report.md')) -and (Test-Path $heavyPath) -and $heavyBusy.Output -notmatch 'heavy gate: waiting') 'heavy lock blocked an executor with no gate'
+    Assert-True (-not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'heavy launch leaked repository lock'
     $nonHeavy = Invoke-ClaudeRun @('-Repo', $repoB, '-Brief', $brief, '-RunDir', (Join-Path $work 'non-heavy'), '-SkipQuotaCheck', '-GateCommand', 'none')
     Assert-True ($nonHeavy.ExitCode -eq 0 -and (Test-Path $heavyPath)) 'non-heavy launch disturbed the heavy lock'
-    $held.processStartTime = [DateTime]::UtcNow.AddDays(-1).ToString('o')
-    $held | ConvertTo-Json | Set-Content $heavyPath
-    $heavyStale = Invoke-ClaudeRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', (Join-Path $work 'heavy-stale'), '-SkipQuotaCheck', '-GateCommand', 'none')
-    Assert-True ($heavyStale.ExitCode -eq 0 -and $heavyStale.Output.Contains('stale heavy gate lock taken over') -and -not (Test-Path $heavyPath)) 'stale heavy lock was not reclaimed and released'
+
+    $heavyDeferredDir = Join-Path $work 'heavy-deferred'
+    $heavyDeferred = Invoke-ClaudeRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyDeferredDir,
+        '-SkipQuotaCheck', '-GateCommand', 'exit 97', '-GateTimeoutMinutes', '120')
+    $deferredGatePath = Join-Path $heavyDeferredDir 'gate.json'
+    $deferredMetaPath = Join-Path $heavyDeferredDir 'meta.json'
+    $deferredGate = if (Test-Path $deferredGatePath) { Get-Content -Raw $deferredGatePath | ConvertFrom-Json -AsHashtable } else { @{} }
+    $deferredMeta = if (Test-Path $deferredMetaPath) { Get-Content -Raw $deferredMetaPath | ConvertFrom-Json -AsHashtable } else { @{} }
+    Assert-True ($heavyDeferred.ExitCode -eq 6 -and $heavyDeferred.Output.Contains('gate: deferred (heavy gate budget exhausted; run run-gate.ps1)') -and (Test-Path (Join-Path $heavyDeferredDir 'report.md'))) 'expired heavy gate did not defer after running the executor'
+    Assert-True ($deferredGate['deferred'] -and $deferredGate['reason'] -eq 'heavy gate budget exhausted' -and $null -eq $deferredGate['exitCode'] -and $deferredMeta['exitCode'] -eq 0 -and $deferredMeta['wrapperExitCode'] -eq 6 -and $deferredMeta['gate'] -and $deferredMeta['gate']['deferred'] -and $deferredMeta['gate']['reason'] -eq $deferredGate['reason']) 'gate deferral metadata missing'
+    Assert-True ((Get-RepoLockState $lockDir (Join-Path $root '.heavy-gate')).Owner.pid -eq $PID -and -not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'gate deferral changed the owner lock or leaked the repository lock'
+
+    $heavyReuseDir = Join-Path $work 'heavy-reused'
+    New-Item -ItemType Directory -Path $heavyReuseDir | Out-Null
+    @{ command = 'exit 0'; cwd = $repoA; owner = 'executor'; exitCode = 0; timedOut = $false; fingerprint = Get-SourceFingerprint $repoA } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $heavyReuseDir 'gate.json')
+    $heavyReuse = Invoke-ClaudeRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyReuseDir, '-SkipQuotaCheck', '-GateCommand', 'exit 0')
+    Assert-True ($heavyReuse.ExitCode -eq 0 -and $heavyReuse.Output.Contains('gate: exit 0 (reused)') -and $heavyReuse.Output -notmatch 'heavy gate: waiting') 'matching heavy gate evidence waited for the lock'
+    Remove-Item -LiteralPath $heavyPath
+
+    . (Join-Path $PSScriptRoot 'fixtures\heavy-gate-holder.ps1')
+    $heavyWaitDir = Join-Path $work 'heavy-wait'
+    $heavyWaitArgs = @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyWaitDir, '-SkipQuotaCheck', '-LockDir', $lockDir,
+        '-GateCommand', "if (-not (Test-Path -LiteralPath '$heavyPath')) { exit 98 }; Write-Output 'heavy gate ran'")
+    $heavyWait = Invoke-WithHeavyGateHolder $script $heavyWaitArgs $root $lockDir
+    $waitingLine = "heavy gate: waiting for the machine lock (run short-lived-holder, pid $($heavyWait.HolderPid))"
+    Assert-True ($heavyWait.ExitCode -eq 0 -and @($heavyWait.Output -split '\r?\n' -like 'heavy gate: waiting*').Count -eq 1 -and $heavyWait.Output.Contains($waitingLine)) "launcher did not wait once for the live heavy lock: $($heavyWait.Output.Trim())"
+    Assert-True ($heavyWait.Output.Contains('warning: stale heavy gate lock taken over') -and $heavyWait.Output.Contains('gate: exit 0') -and $heavyWait.LockReleased) 'heavy gate did not reclaim the stale holder lock, run, and release'
     $heavyGateRun = Join-Path $work 'heavy-array-gate'
     New-Item -ItemType Directory -Path $heavyGateRun | Out-Null
     $heavyBrief = Join-Path $heavyGateRun 'brief.md'
     Copy-Item $brief $heavyBrief
     $heavyMarker = Join-Path $work 'heavy-second.txt'
-    $heavyCommands = @("if (-not (Test-Path -LiteralPath '$heavyPath')) { exit 98 }; Write-Output 'FAIL first heavy'; exit 7", "Add-Content -LiteralPath '$heavyMarker' -Value ran; Write-Output 'FAIL second heavy'; exit 9")
+    $gateContext = "if (-not (Test-Path -LiteralPath '$heavyPath') -or (Get-Location).Path -ne '$repoA') { exit 98 }"
+    $heavyCommands = @("$gateContext; Write-Output 'FAIL first heavy'; exit 7", "$gateContext; Add-Content -LiteralPath '$heavyMarker' -Value ran; Write-Output 'FAIL second heavy'; exit 9")
     @{command=$heavyCommands;owner='launcher'} | ConvertTo-Json | Set-Content (Join-Path $heavyGateRun 'brief.gate.json')
     $heavyArray = Invoke-ClaudeRun @('-Repo', 'fixture-heavy', '-Brief', $heavyBrief, '-RunDir', $heavyGateRun, '-SkipQuotaCheck')
     $heavyGateJson = Get-Content -Raw (Join-Path $heavyGateRun 'gate.json') | ConvertFrom-Json
@@ -409,8 +434,7 @@ exit /b 0
 
     $commonPath = Join-Path $root 'bin\RunCommon.ps1'
     $commonText = [IO.File]::ReadAllText($commonPath)
-    $lockSignature = 'function Enter-RepoLock([string]$LockDir, [string]$RepoPath, [string]$RunDir) {'
-    [IO.File]::WriteAllText($commonPath, $commonText.Replace($lockSignature, $lockSignature + "`n    if ([IO.Path]::GetFileName(`$RepoPath) -eq '.heavy-gate') { throw 'injected pre-attempt crash' }"))
+    Add-Content -LiteralPath $commonPath 'function Set-RunExecutionState([bool]$Required) { if ($Required) { throw "injected pre-attempt crash" } }'
     try {
         foreach ($existing in @($false, $true)) {
             $earlyRun = Join-Path $work "early-crash-$existing"

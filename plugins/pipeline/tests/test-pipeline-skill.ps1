@@ -40,7 +40,7 @@ Assert-True ($contents.handoff.Contains('Proven device or API facts name their o
 Assert-True ($contents.delivery -match 'UI across many screens.*last lot.*full e2e once locally before the single push.*Otherwise CI owns verification') 'final UI e2e rule missing'
 Assert-True ($contents.retro -match 'executor table.*routing' -and $contents.retro -match 'cheapest model and effort.*fix-loop and deadline rates') 'executor routing rule missing'
 Assert-True ($contents.crossReview -match 'codex-run\.ps1 -ReadOnly' -and $contents.crossReview -match 'read-only sandbox.*apps, plugins, and MCP servers disabled' -and $contents.crossReview -match 'no repository lock.*no post-run gate' -and $contents.crossReview -match '-FullAccess.*-FixLoop.*exit 3.*exit 75' -and $contents.crossReview.Contains('review.json') -and $contents.crossReview.Contains('VERDICT: APPROVED|REVISE|BLOCKED') -and $contents.crossReview -match 'Exit 0 is a valid review whatever the verdict; 1 is failed or malformed' -and $contents.crossReview.Contains('-Resume <id> -ReadOnly')) 'read-only interface missing'
-Assert-True ($contents.crossReview.Contains('<lot run dir>\review-<n>\brief.md') -and $contents.crossReview.Contains('-RunDir <lot run dir>\review-<n> -ReadOnly -Model <gpt-6.2-sol|gpt-6.2-astra> -ReasoningEffort high -TimeoutMinutes 30') -and $contents.crossReview -match 'Arbitrate every finding.*accepted edits the brief.*rejected records its reason' -and $contents.crossReview -match 'at most two rounds.*Resume <session> -ReadOnly.*material brief changes' -and $contents.crossReview -match 'not approval.*BLOCKED, failed, or malformed never counts as approval' -and $contents.crossReview.Contains('Brief review: skipped (<reason>)') -and $contents.crossReview -match 'LOW and MEDIUM briefs skip it unless the user asks') 'brief review rules missing'
+Assert-True ($contents.crossReview.Contains('<lot run dir>\review-<n>\brief.md') -and $contents.crossReview.Contains('-RunDir <lot run dir>\review-<n> -ReadOnly -Model <gpt-6.2-sol|gpt-6.3-astra|gpt-6.2-astra> -ReasoningEffort high -TimeoutMinutes 30') -and $contents.crossReview -match 'Arbitrate every finding.*accepted edits the brief.*rejected records its reason' -and $contents.crossReview -match 'at most two rounds.*Resume <session> -ReadOnly.*material brief changes' -and $contents.crossReview -match 'not approval.*BLOCKED, failed, or malformed never counts as approval' -and $contents.crossReview.Contains('Brief review: skipped (<reason>)') -and $contents.crossReview -match 'LOW and MEDIUM briefs skip it unless the user asks') 'brief review rules missing'
 Assert-True ($contents.crossReview -match 'Read the launcher exit first.*0 gives `review\.json` plus `report\.md` starting `VERDICT:`.*1 gives `report\.md` starting `STATUS: failed` and no `review\.json`.*3, 4 or 75 is refused before launch, possibly with no artifacts') 'exit output map missing'
 Assert-True ($contents.crossReview.Contains('review-<n+1>\brief.md') -and $contents.crossReview.Contains('-RunDir <lot run dir>\review-<n+1> -Resume <session> -ReadOnly') -and $contents.crossReview -match 'only under `PIPELINE_HOME.*alias.*review folders stay inside the lot run directory') 'round 2 layout missing'
 Assert-True ($contents.crossReview -match 'second-opinion.*reproduction, evidence, and failed approaches.*testable alternative explanation.*fresh session, never the failing executor' -and $contents.skill -match '(?m)^\| second-opinion \|.*second failed fix loop.*Fresh session, never the failing executor' -and $contents.skill.Contains('references/cross-review.md')) 'second-opinion route missing'
@@ -55,7 +55,7 @@ if ($contents.Count -eq $files.Count) {
     }
     $folderWords = 0
     Get-ChildItem $root -Filter '*.md' -Recurse | Where-Object { $_.FullName -notmatch '[\\/](vendor|agents)[\\/]' } | ForEach-Object { $folderWords += Words (Get-Content -Raw -LiteralPath $_.FullName) }
-    Assert-True ($folderWords -le 4250) "skill folder exceeds 4250 words: $folderWords"
+    Assert-True ($folderWords -le 4330) "skill folder exceeds 4330 words: $folderWords"
     $description = [regex]::Match($contents.skill, '(?ms)^description:\s*>-\s*\r?\n\s*(.+?)\r?\n---').Groups[1].Value.Trim()
     Assert-True ($description.StartsWith('Use when') -and $description.Length -le 300) 'description must start Use when and fit 300 characters'
     foreach ($route in @('raw','approved-design-spec','approved-plan','review-only','fix-loop-finish','second-opinion','retro')) {
@@ -119,23 +119,23 @@ if ($contents.Count -eq $files.Count) {
     foreach ($command in @('gh issue create','gh issue view','sub_issues -F sub_issue_id=<id>','dependencies/blocked_by -F issue_id=<id>','gh label create','Blocked by #n','Closes #n','Executors never call `gh`')) {
         Assert-True ($contents.tracker.Contains($command)) "tracker misses $command"
     }
-    Assert-True ($contents.codexAgent -match 'at most two.*parallel rule' -and $contents.codexAgent -notmatch 'one executor at a time') 'shared orchestrator concurrency rule stale'
+    Assert-True ($contents.codexAgent -match 'parallel rule allows' -and $contents.codexAgent -notmatch 'one executor at a time') 'shared orchestrator concurrency rule stale'
     $evals = ($contents.evals | ConvertFrom-Json).evals
     Assert-True (@($evals | Where-Object { $_.prompt -match 'retro.*fix loop' }).Count -eq 1) 'fix-loop retro eval missing'
     Assert-True (@($evals | Where-Object { $_.prompt -match 'two-lot.*tracker-enabled' }).Count -eq 1) 'tracker parent/sub-issue eval missing'
-    Assert-True ($contents.skill -match 'at most two executors' -and $contents.skill -match 'worktree' -and $contents.skill -match 'Depends on: none') 'parallel-lot discipline missing'
+    Assert-True ($contents.skill -match 'even a single lot.*up to four executors total with at most two heavy lots.*Depends on: none.*worktree.*queues only gates') 'parallel-lot discipline missing'
+    Assert-True ($contents.skill -match 'tests red then green.*Leave CI suites to CI.*Scope.*brief\.gate\.json.*checks CI skips.*Fix loops rerun affected checks only' -and $contents.brief.Contains('CI owns its suites.')) 'CI-aware verification rules missing'
     Assert-True ($contents.handoff.Contains("Follow SKILL.md's parallel rule; a busy path returns exit 3.") -and $contents.skill.Contains('Prefer different providers')) 'handoff must defer to the preferred-provider parallel rule'
     Assert-True ($contents.handoff -notmatch '\r?\n\r?\n$') 'handoff has extra trailing blank lines'
     Assert-True ([regex]::Matches($contents.brief, '<fill:').Count -ge 3) 'brief needs three fill markers'
     foreach ($status in @('ready_for_review','blocked','failed')) { Assert-True ($contents.report.Contains($status)) "report misses $status" }
-    foreach ($model in @('gpt-6.1-terra','claude-haiku-5-5','claude-sonnet-5-5','gpt-6.2-sol','gpt-6.2-astra','claude-opus-5-5')) {
+    foreach ($model in @('gpt-6.1-terra','claude-haiku-5-5','claude-sonnet-5-5','gpt-6.2-sol','gpt-6.3-astra','gpt-6.2-astra','claude-opus-5-5')) {
         Assert-True ($contents.handoff.Contains($model)) "routing misses $model"
     }
     $retiredNames = '(?<![\w.-])(?:gpt-6-luna|gpt-6-astra|gpt-6-sol|claude-opus-5|claude-sonnet-5)(?![\w.-])'
-    Assert-True ($contents.handoff -notmatch $retiredNames) 'handoff offers retired executor models'
     $orchestratorLine = [regex]::Match($contents.skill, '(?m)^.*?for the orchestrator\.').Value
-    Assert-True ($orchestratorLine.Contains('claude-opus-5-5') -and $orchestratorLine.Contains('claude-fable-5-2') -and $orchestratorLine.Contains('gpt-6-astra')) 'orchestrator models missing'
-    foreach ($text in @($contents.skill.Replace($orchestratorLine, ''), $contents.codexAgent, $contents.claudeAgent, $contents.config, [IO.File]::ReadAllText((Join-Path $root '..\..\README.md')))) {
+    Assert-True ($orchestratorLine.Contains('claude-opus-5-5') -and $orchestratorLine.Contains('claude-fable-5-2') -and $orchestratorLine -match '`gpt-6\.3-astra`, at `high`') 'orchestrator models missing'
+    foreach ($text in @($contents.skill, $contents.handoff, $contents.crossReview, $contents.codexAgent, $contents.claudeAgent, $contents.config, [IO.File]::ReadAllText((Join-Path $root '..\..\README.md')))) {
         Assert-True ($text -notmatch $retiredNames) 'retired executor model outside orchestrator sentence'
     }
     Assert-True ($contents.handoff -match 'Terra.*screenshots.*images.*browser/app.*MEDIUM' -and $contents.handoff -match 'Opus.*HIGH.*failed fix loop') 'task-specific executor guidance missing'

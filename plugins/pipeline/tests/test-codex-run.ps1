@@ -55,6 +55,10 @@ try {
     New-Item -ItemType Directory -Path $fixture | Out-Null
     $fixtureBrief = Join-Path $fixture 'brief.md'
     Copy-Item -LiteralPath $brief -Destination $fixtureBrief
+    $fakeBin = Join-Path $work 'bin'
+    New-Item -ItemType Directory -Path $fakeBin | Out-Null
+    Set-Content -LiteralPath (Join-Path $fakeBin 'codex.cmd') -Encoding ascii -Value "@echo off`r`nif not ""%~1""==""mcp"" exit /b 99`r`necho []"
+    $env:PATH = "$fakeBin;$env:PATH"
     $effortAlias = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Effort', 'high', '-DryRun')
     Assert-True ($effortAlias.ExitCode -eq 0 -and $effortAlias.Output -match '(?m)^command: codex ') 'Effort alias did not bind to ReasoningEffort'
 
@@ -171,20 +175,25 @@ try {
     Assert-True ($drySol.ExitCode -eq 0 -and $drySol.Output.Contains('-c model=gpt-6.2-sol')) 'explicit Sol model was not passed to Codex'
     $dryTerra = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Model', 'gpt-6.1-terra', '-ReasoningEffort', 'high', '-DryRun')
     Assert-True ($dryTerra.ExitCode -eq 0 -and $dryTerra.Output.Contains('-c model=gpt-6.1-terra') -and $dryTerra.Output.Contains('-c model_reasoning_effort=high')) 'Terra dry run missing model or effort'
-    foreach ($mode in @('executor', '-FullAccess')) {
-        $astraArgs = @('-Repo', 'sample-app', '-Brief', $brief, '-Model', 'gpt-6.2-astra', '-Effort', 'high', '-DryRun')
-        if ($mode -ne 'executor') { $astraArgs += $mode }
-        $dryAstra = Invoke-CodexRun $astraArgs
-        Assert-True ($dryAstra.ExitCode -eq 0 -and $dryAstra.Output -match '(?m)^command: .* -c model=gpt-6\.2-astra(?: |$)') "Astra dry run missing model in $mode mode"
+    foreach ($model in 'gpt-6.3-astra', 'gpt-6.2-astra') {
+        $astraArgs = @('-Repo', 'sample-app', '-Brief', $brief, '-Model', $model, '-DryRun')
+        foreach ($mode in @(@(), @('-FullAccess'), @('-ReadOnly'))) {
+            $dryAstra = Invoke-CodexRun ($astraArgs + $mode)
+            Assert-True ($dryAstra.ExitCode -eq 0 -and $dryAstra.Output.Contains("-c model=$model ") -and $dryAstra.Output.Contains('-c model_reasoning_effort=high')) "$model did not default to high in mode '$mode'"
+        }
+        $xhighAstra = Invoke-CodexRun ($astraArgs + @('-Effort', 'xhigh', '-ReadOnly'))
+        Assert-True ($xhighAstra.ExitCode -eq 0 -and $xhighAstra.Output.Contains('-c model_reasoning_effort=xhigh')) "$model lost xhigh in read-only mode"
+        $invalidAstra = Invoke-CodexRun ($astraArgs + @('-Effort', 'medium'))
+        Assert-True ($invalidAstra.ExitCode -ne 0 -and $invalidAstra.Output.Contains("$model requires high or xhigh effort")) "$model accepted fresh medium"
     }
     $astraBrief = Join-Path $work 'astra-brief.md'
-    Set-Content -LiteralPath $astraBrief 'Executor: codex `gpt-6.2-astra`; effort `high`.'
+    Set-Content -LiteralPath $astraBrief 'Executor: codex `gpt-6.3-astra`; effort `high`.'
     $briefAstra = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $astraBrief, '-DryRun')
-    Assert-True ($briefAstra.ExitCode -eq 0 -and $briefAstra.Output.Contains('-c model=gpt-6.2-astra') -and $briefAstra.Output.Contains('-c model_reasoning_effort=high')) 'launcher ignored Astra model or effort from the brief'
+    Assert-True ($briefAstra.ExitCode -eq 0 -and $briefAstra.Output.Contains('-c model=gpt-6.3-astra') -and $briefAstra.Output.Contains('-c model_reasoning_effort=high')) 'launcher ignored Astra model or effort from the brief'
     $badModel = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Model', 'gpt-5.5', '-DryRun')
     Assert-True ($badModel.ExitCode -ne 0) 'unsupported Codex model was accepted'
     $unknownModel = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Model', 'gpt-6.2-nova', '-DryRun')
-    Assert-True ($unknownModel.ExitCode -ne 0 -and $unknownModel.Output -match 'ValidateSet') 'launcher accepted an unknown Codex model'
+    Assert-True ($unknownModel.ExitCode -ne 0 -and $unknownModel.Output -match 'Unsupported Codex model.*gpt-6\.2-nova') 'launcher accepted an unknown Codex model'
     $retiredModel = 'gpt-5' + '.6-sol'
     $retired = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Model', $retiredModel, '-DryRun')
     Assert-True ($retired.ExitCode -ne 0) 'retired Codex model was accepted'
@@ -212,10 +221,10 @@ try {
     $astraResumeId = '11111111-2222-3333-4444-666666666666'
     $astraRunDir = Join-Path $work 'astra-run'
     New-Item -ItemType Directory -Path $astraRunDir | Out-Null
-    @{ sessionId = $astraResumeId; model = 'gpt-6.2-astra'; reasoningEffort = 'xhigh' } |
+    @{ sessionId = $astraResumeId; model = 'gpt-6.2-astra'; reasoningEffort = 'medium' } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $astraRunDir 'meta.json') -Encoding utf8
     $astraResume = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-RunDir', $astraRunDir, '-Resume', $astraResumeId, '-FixLoop', '1', '-DryRun')
-    Assert-True ($astraResume.ExitCode -eq 0 -and $astraResume.Output -match '(?m)^command: codex exec resume .* -c model=gpt-6\.2-astra(?: |$)' -and $astraResume.Output.Contains('-c model_reasoning_effort=xhigh')) 'resume lost recorded Astra model or effort'
+    Assert-True ($astraResume.ExitCode -eq 0 -and $astraResume.Output -match '(?m)^command: codex exec resume .* -c model=gpt-6\.2-astra(?: |$)' -and $astraResume.Output.Contains('-c model_reasoning_effort=medium')) 'resume lost recorded Astra model or original medium effort'
     $fixBrief = Join-Path $fixture 'fix-1.md'
     Copy-Item -LiteralPath $brief -Destination $fixBrief
     $fixNaming = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $fixBrief, '-Resume', $resumeId, '-FixLoop', '1', '-DryRun')
@@ -227,8 +236,9 @@ try {
     Assert-True ($dryOriginalResume.ExitCode -eq 0 -and $dryOriginalResume.Output -notmatch "(?m)^run dir: $([regex]::Escape($fixture))\s*$") 'resume reused the original directory and could overwrite its artifacts'
     Assert-True ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $fixture 'meta.json')).Hash -eq $originalMetaHash) 'resume lookup modified the original metadata'
     $dryResumeXhigh = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Resume', $resumeId, '-FixLoop', '1', '-Model', 'gpt-6.2-sol', '-ReasoningEffort', 'xhigh', '-DryRun')
-    Assert-True ($dryResumeXhigh.Output.Contains('-c model_reasoning_effort=xhigh')) 'resume dropped the explicit reasoning effort'
-    Assert-True ($dryResumeXhigh.Output.Contains('-c model=gpt-6.2-sol')) 'resume dropped the explicit model'
+    Assert-True ($dryResumeXhigh.ExitCode -eq 3 -and $dryResumeXhigh.Output -match 'explicit reasoning effort.*conflicts with recorded' -and $dryResumeXhigh.Output -notmatch '(?m)^command:') 'resume accepted an explicit effort that conflicts with the original'
+    $wrongModelResume = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Resume', $resumeId, '-FixLoop', '1', '-Model', 'gpt-6.1-terra', '-DryRun')
+    Assert-True ($wrongModelResume.ExitCode -eq 3 -and $wrongModelResume.Output -match 'explicit model.*conflicts with recorded') 'resume accepted an explicit model that conflicts with the original'
     $legacyResume = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Resume', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '-FixLoop', '1', '-DryRun')
     Assert-True ($legacyResume.ExitCode -ne 0 -and $legacyResume.Output -match 'explicit original model and reasoning effort') 'legacy resume without model identity did not require the original model and effort'
     $legacyExplicit = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-Resume', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '-FixLoop', '1', '-Model', 'gpt-6.1-terra', '-ReasoningEffort', 'medium', '-DryRun')
@@ -281,8 +291,6 @@ try {
     Assert-True ($noBrief.ExitCode -ne 0) 'missing brief was accepted'
 
     # --- Real runs against a fake codex placed first on PATH (no credit spent).
-    $fakeBin = Join-Path $work 'bin'
-    New-Item -ItemType Directory -Path $fakeBin | Out-Null
     $fake = @'
 @echo off
 if "%~1"=="--version" (
@@ -294,6 +302,10 @@ if "%~1"=="mcp" (
   if "%FAKE_CODEX_MODE%"=="mcpfail" exit /b 1
   type "%FAKE_CODEX_MCP_LIST%"
   exit /b 0
+)
+if not "%PIPELINE_TEST_SANDBOX_CASE%"=="" (
+  pwsh -NoProfile -File "%~dp0codex-sandbox.ps1" %*
+  exit /b
 )
 echo -------- 1>&2
 echo workdir: %CD% 1>&2
@@ -375,6 +387,7 @@ pwsh -NoProfile -File "%FAKE_TIMEOUT_SCRIPT%"
 exit /b 0
 '@
     Set-Content -LiteralPath (Join-Path $fakeBin 'codex.cmd') -Value $fake -Encoding ascii
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures\codex-sandbox.ps1') -Destination $fakeBin
 $fakeCodeburn = @'
 @echo off
 if not "%FAKE_CODEBURN_COUNT%"=="" echo call>>"%FAKE_CODEBURN_COUNT%"
@@ -389,7 +402,6 @@ exit /b 0
     # npm installs a .ps1 shim next to the .cmd one, and pwsh resolves the script
     # first: the gate must still reach the executable shim.
     Set-Content -LiteralPath (Join-Path $fakeBin 'codeburn.ps1') -Value "Write-Output 'not json'`nexit 1" -Encoding ascii
-    $env:PATH = "$fakeBin;$env:PATH"
 
     $fakeHome = Join-Path $work 'codexhome'
     $fakeRelease = Join-Path $fakeHome 'packages\standalone\releases\0.0.0-x86_64-pc-windows-msvc\codex-resources'
@@ -626,20 +638,68 @@ exit /b 0
     Assert-True ($heavyDry.ExitCode -eq 0 -and $heavyDry.Output.Contains('heavy gate lock: busy') -and (Test-Path $heavyPath)) 'heavy dry run acquired or hid the lock'
     $heavyRun = Join-Path $work 'heavy-busy'
     $heavyBusy = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyRun, '-SkipQuotaCheck', '-GateCommand', 'none')
-    Assert-True ($heavyBusy.ExitCode -eq 3 -and $heavyBusy.Output.Contains('heavy gate busy:') -and $heavyBusy.Output.Contains('held-run') -and -not (Test-Path $heavyRun)) 'heavy launch did not refuse a different repository owner'
-    Assert-True (-not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'heavy refusal leaked repository lock'
+    Assert-True ($heavyBusy.ExitCode -eq 0 -and (Test-Path (Join-Path $heavyRun 'report.md')) -and (Test-Path $heavyPath) -and $heavyBusy.Output -notmatch 'heavy gate: waiting') 'heavy lock blocked an executor with no gate'
+    Assert-True (-not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'heavy launch leaked repository lock'
     $nonHeavy = Invoke-CodexRun @('-Repo', $repoB, '-Brief', $brief, '-RunDir', (Join-Path $work 'non-heavy'), '-SkipQuotaCheck', '-GateCommand', 'none')
     Assert-True ($nonHeavy.ExitCode -eq 0 -and (Test-Path $heavyPath)) 'non-heavy launch disturbed the heavy lock'
-    $held.processStartTime = [DateTime]::UtcNow.AddDays(-1).ToString('o')
-    $held | ConvertTo-Json | Set-Content $heavyPath
-    $heavyStale = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', (Join-Path $work 'heavy-stale'), '-SkipQuotaCheck', '-GateCommand', 'none')
-    Assert-True ($heavyStale.ExitCode -eq 0 -and $heavyStale.Output.Contains('stale heavy gate lock taken over') -and -not (Test-Path $heavyPath)) 'stale heavy lock was not reclaimed and released'
+
+    $heavyDeferredDir = Join-Path $work 'heavy-deferred'
+    $heavyDeferred = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyDeferredDir,
+        '-SkipQuotaCheck', '-GateCommand', 'exit 97', '-GateTimeoutMinutes', '120')
+    $deferredGatePath = Join-Path $heavyDeferredDir 'gate.json'
+    $deferredMetaPath = Join-Path $heavyDeferredDir 'meta.json'
+    $deferredGate = if (Test-Path $deferredGatePath) { Get-Content -Raw $deferredGatePath | ConvertFrom-Json -AsHashtable } else { @{} }
+    $deferredMeta = if (Test-Path $deferredMetaPath) { Get-Content -Raw $deferredMetaPath | ConvertFrom-Json -AsHashtable } else { @{} }
+    Assert-True ($heavyDeferred.ExitCode -eq 6 -and $heavyDeferred.Output.Contains('gate: deferred (heavy gate budget exhausted; run run-gate.ps1)') -and (Test-Path (Join-Path $heavyDeferredDir 'report.md'))) 'expired heavy gate did not defer after running the executor'
+    Assert-True ($deferredGate['deferred'] -and $deferredGate['reason'] -eq 'heavy gate budget exhausted' -and $null -eq $deferredGate['exitCode'] -and $deferredMeta['exitCode'] -eq 0 -and $deferredMeta['wrapperExitCode'] -eq 6 -and $deferredMeta['gate'] -and $deferredMeta['gate']['deferred'] -and $deferredMeta['gate']['reason'] -eq $deferredGate['reason']) 'gate deferral metadata missing'
+    Assert-True ((Get-RepoLockState $lockDir (Join-Path $root '.heavy-gate')).Owner.pid -eq $PID -and -not (Test-Path (Get-RepoLockPath $lockDir $repoA))) 'gate deferral changed the owner lock or leaked the repository lock'
+
+    $heavyReuseDir = Join-Path $work 'heavy-reused'
+    New-Item -ItemType Directory -Path $heavyReuseDir | Out-Null
+    @{ command = 'exit 0'; cwd = $repoA; owner = 'executor'; exitCode = 0; timedOut = $false; fingerprint = Get-SourceFingerprint $repoA } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $heavyReuseDir 'gate.json')
+    $heavyReuse = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyReuseDir, '-SkipQuotaCheck', '-GateCommand', 'exit 0')
+    Assert-True ($heavyReuse.ExitCode -eq 0 -and $heavyReuse.Output.Contains('gate: exit 0 (reused)') -and $heavyReuse.Output -notmatch 'heavy gate: waiting') 'matching heavy gate evidence waited for the lock'
+    Remove-Item -LiteralPath $heavyPath
+
+    $freeGateDir = Join-Path $work 'heavy-free-expired'
+    $replayCommand = "if ((Get-Location).Path -ne '$repoA' -or -not (Test-Path -LiteralPath '$heavyPath')) { exit 98 }; Write-Output 'replayed explicit gate'"
+    $heavyRegistry.executors.'fixture-heavy'.gateRetries = 1
+    $heavyRegistry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $registryPath
+    try {
+        $freeGate = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $freeGateDir,
+            '-SkipQuotaCheck', '-GateCommand', $replayCommand, '-GateTimeoutMinutes', '60')
+        $freeGateMetaPath = Join-Path $freeGateDir 'meta.json'
+        $freeGateMeta = Get-Content -Raw -LiteralPath $freeGateMetaPath
+        $freeGateResult = Get-Content -Raw -LiteralPath (Join-Path $freeGateDir 'gate.json') | ConvertFrom-Json
+        Assert-True ($freeGate.ExitCode -eq 6 -and $freeGateResult.deferred -and $freeGateResult.attempts.Count -eq 0 -and -not (Test-Path $heavyPath)) 'free lock let a gate start without time for its retry'
+        $replay = & pwsh -NoProfile -File (Join-Path $root 'bin\run-gate.ps1') -Repo fixture-heavy -RunDir $freeGateDir -LockDir $lockDir -GateCommand $replayCommand -HeavyGateWaitMinutes 0 2>&1 | Out-String
+        $replayExit = $LASTEXITCODE
+        $replayedGate = Get-Content -Raw -LiteralPath (Join-Path $freeGateDir 'gate.json') | ConvertFrom-Json
+        Assert-True ($replayExit -eq 0 -and $replayedGate.exitCode -eq 0 -and -not $replayedGate.timedOut -and $replayedGate.command -ceq $replayCommand -and
+            $replayedGate.cwd -eq $repoA -and $replayedGate.fingerprint -eq (Get-SourceFingerprint $repoA) -and
+            (Get-Content -Raw -LiteralPath $freeGateMetaPath) -ceq $freeGateMeta) "explicit replay did not verify green while keeping launcher history: $replay"
+    }
+    finally {
+        $heavyRegistry.executors.'fixture-heavy'.gateRetries = 0
+        $heavyRegistry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $registryPath
+    }
+
+    . (Join-Path $PSScriptRoot 'fixtures\heavy-gate-holder.ps1')
+    $heavyWaitDir = Join-Path $work 'heavy-wait'
+    $heavyWaitArgs = @('-Repo', 'fixture-heavy', '-Brief', $brief, '-RunDir', $heavyWaitDir, '-SkipQuotaCheck', '-LockDir', $lockDir,
+        '-GateCommand', "if (-not (Test-Path -LiteralPath '$heavyPath')) { exit 98 }; Write-Output 'heavy gate ran'")
+    $heavyWait = Invoke-WithHeavyGateHolder $script $heavyWaitArgs $root $lockDir
+    $waitingLine = "heavy gate: waiting for the machine lock (run short-lived-holder, pid $($heavyWait.HolderPid))"
+    Assert-True ($heavyWait.ExitCode -eq 0 -and @($heavyWait.Output -split '\r?\n' -like 'heavy gate: waiting*').Count -eq 1 -and $heavyWait.Output.Contains($waitingLine)) "launcher did not wait once for the live heavy lock: $($heavyWait.Output.Trim())"
+    Assert-True ($heavyWait.Output.Contains('warning: stale heavy gate lock taken over') -and $heavyWait.Output.Contains('gate: exit 0') -and $heavyWait.LockReleased) 'heavy gate did not reclaim the stale holder lock, run, and release'
     $heavyGateRun = Join-Path $work 'heavy-array-gate'
     New-Item -ItemType Directory -Path $heavyGateRun | Out-Null
     $heavyBrief = Join-Path $heavyGateRun 'brief.md'
     Copy-Item $brief $heavyBrief
     $heavyMarker = Join-Path $work 'heavy-second.txt'
-    $heavyCommands = @("if (-not (Test-Path -LiteralPath '$heavyPath')) { exit 98 }; Write-Output 'FAIL first heavy'; exit 7", "Add-Content -LiteralPath '$heavyMarker' -Value ran; Write-Output 'FAIL second heavy'; exit 9")
+    $gateContext = "if (-not (Test-Path -LiteralPath '$heavyPath') -or (Get-Location).Path -ne '$repoA') { exit 98 }"
+    $heavyCommands = @("$gateContext; Write-Output 'FAIL first heavy'; exit 7", "$gateContext; Add-Content -LiteralPath '$heavyMarker' -Value ran; Write-Output 'FAIL second heavy'; exit 9")
     @{command=$heavyCommands;owner='launcher'} | ConvertTo-Json | Set-Content (Join-Path $heavyGateRun 'brief.gate.json')
     $env:FAKE_CODEX_REPORT = Join-Path $heavyGateRun 'report.md'
     $heavyArray = Invoke-CodexRun @('-Repo', 'fixture-heavy', '-Brief', $heavyBrief, '-RunDir', $heavyGateRun, '-SkipQuotaCheck')
@@ -651,8 +711,7 @@ exit /b 0
 
     $commonPath = Join-Path $root 'bin\RunCommon.ps1'
     $commonText = [IO.File]::ReadAllText($commonPath)
-    $lockSignature = 'function Enter-RepoLock([string]$LockDir, [string]$RepoPath, [string]$RunDir) {'
-    [IO.File]::WriteAllText($commonPath, $commonText.Replace($lockSignature, $lockSignature + "`n    if ([IO.Path]::GetFileName(`$RepoPath) -eq '.heavy-gate') { throw 'injected pre-attempt crash' }"))
+    Add-Content -LiteralPath $commonPath 'function Set-RunExecutionState([bool]$Required) { if ($Required) { throw "injected pre-attempt crash" } }'
     try {
         foreach ($existing in @($false, $true)) {
             $earlyRun = Join-Path $work "early-crash-$existing"
@@ -706,6 +765,22 @@ exit /b 0
     $highWeekly = Invoke-CodexRun @('-Repo', 'sample-app', '-Brief', $brief, '-RunDir', (Join-Path $work 'run-high-weekly'))
     Assert-True ($highWeekly.ExitCode -eq 4 -and $highWeekly.Output -match 'quota gate: codex .*90%') 'high weekly usage with low 5-hour usage did not block launch'
     Remove-Item Env:FAKE_CODEBURN_PCT_5H -ErrorAction SilentlyContinue
+    $capRegistryText = Get-Content -Raw -LiteralPath $registryPath
+    $capRegistry = $capRegistryText | ConvertFrom-Json
+    $capRegistry.defaults.quotaCapPercentResume = 95
+    $capRegistry | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $registryPath
+    try {
+        $resumeQuotaArgs = @('-Repo', 'sample-app', '-Brief', $brief, '-Resume', $resumeId, '-FixLoop', '1')
+        $resumeAllowed = Invoke-CodexRun ($resumeQuotaArgs + @('-RunDir', (Join-Path $work 'quota-resume-allowed')))
+        Assert-True ($resumeAllowed.ExitCode -eq 0 -and $resumeAllowed.Output -match 'quota gate: codex 90% \(cap 95%\)') 'live quota guard did not use the configured resume cap'
+        $resumeRefused = Invoke-CodexRun ($resumeQuotaArgs + @('-QuotaCapPercent', '88', '-RunDir', (Join-Path $work 'quota-resume-refused')))
+        Assert-True ($resumeRefused.ExitCode -eq 4 -and $resumeRefused.Output -match '90% \(cap 88%\)') 'explicit quota cap did not override the resume cap'
+        $capRegistry.defaults.PSObject.Properties.Remove('quotaCapPercentResume')
+        $capRegistry | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $registryPath
+        $resumeDefault = Invoke-CodexRun ($resumeQuotaArgs + @('-RunDir', (Join-Path $work 'quota-resume-default')))
+        Assert-True ($resumeDefault.ExitCode -eq 4 -and $resumeDefault.Output -match '90% \(cap 85%\)') 'resume without a separate cap did not use the fresh cap'
+    }
+    finally { Set-Content -LiteralPath $registryPath -Value $capRegistryText }
     $env:FAKE_CODEBURN_PCT = '40'
 
     $env:FAKE_CODEX_MODE = 'credits'
@@ -1035,6 +1110,32 @@ Start-Sleep -Seconds 20
     Assert-True ($metaHandshake.sandboxBlocked -eq $true) 'failed runner handshake was not detected in the log'
     Assert-True ($metaHandshake.exitCode -eq 0) 'Codex exit code missing for the run with a failed handshake'
     Assert-True ($metaHandshake.outOfCredits -eq $false) 'false credit error in the run with a failed handshake'
+
+    try {
+        foreach ($case in 'isolated', 'setup', 'provisioning', 'repeated', 'missing', 'failed', 'stale') {
+            $env:PIPELINE_TEST_SANDBOX_CASE = $case
+            $sandboxRun = Join-Path $work "sandbox-$case"
+            $sandboxArgs = @('-Repo', 'sample-app', '-Brief', $brief, '-RunDir', $sandboxRun, '-SkipQuotaCheck')
+            if ($case -eq 'stale') {
+                New-Item -ItemType Directory -Path $sandboxRun | Out-Null
+                $stalePath = Join-Path $sandboxRun 'report.md'
+                Set-Content -LiteralPath $stalePath 'STATUS: ready_for_review'
+                [IO.File]::SetLastWriteTimeUtc($stalePath, [datetime]::UtcNow.AddMinutes(2))
+                $sandboxArgs += @('-Resume', $resumeId, '-FixLoop', '1')
+            }
+            $rejection = Invoke-CodexRun $sandboxArgs
+            $sandboxMeta = Get-Content -Raw -LiteralPath (Join-Path $sandboxRun 'meta.json') | ConvertFrom-Json
+            $expectedExit = if ($case -eq 'isolated') { 0 } else { 75 }
+            $expectedCount = if ($case -eq 'repeated') { 2 } else { 1 }
+            Assert-True ($rejection.ExitCode -eq $expectedExit -and $sandboxMeta.exitCode -eq 0 -and $sandboxMeta.wrapperExitCode -eq $expectedExit -and
+                $sandboxMeta.sandboxBlocked -eq ($expectedExit -eq 75) -and $sandboxMeta.execRejections -eq $expectedCount -and
+                $rejection.Output.Contains("execRejections $expectedCount")) "$case sandbox rejection was misclassified: $($rejection.Output)"
+            if ($case -eq 'isolated') {
+                Assert-True ($sandboxMeta.reportPresent -and (Get-Content -LiteralPath (Join-Path $sandboxRun 'report.md') -TotalCount 1) -eq 'STATUS: ready_for_review') 'recovered rejection lost the inline report'
+            }
+        }
+    }
+    finally { Remove-Item Env:PIPELINE_TEST_SANDBOX_CASE -ErrorAction SilentlyContinue }
 
     # --- The sandbox helper is missing: the preflight must stop before spending a run.
     Remove-Item -LiteralPath $fakeHelper -Force

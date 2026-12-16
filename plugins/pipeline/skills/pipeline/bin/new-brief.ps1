@@ -44,10 +44,7 @@ $SkillRoot = Get-PipelineSkillRoot
 $HubRoot = Get-PipelineHome -NoCreate:$DryRun
 $repoInfo = Resolve-ExecutorTarget $HubRoot $Repo
 $registryEntry = $repoInfo.Entry
-$codexModels = @('gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra')
-if ($Executor -eq 'codex' -and $Model -eq 'gpt-6.2-astra' -and $Effort -eq 'medium') {
-    throw 'gpt-6.2-astra requires high or xhigh effort.'
-}
+$astraEffort = if ($Executor -eq 'codex') { Get-CodexAstraEffort $Model $Effort }
 if ($Executor -eq 'codex' -and -not (Get-Command codex -ErrorAction SilentlyContinue)) {
     Write-Warning 'Codex is not on PATH; preparing a Claude executor brief.'
     $Executor = 'claude'
@@ -147,6 +144,10 @@ $workflowNames = @(if (Test-Path -LiteralPath $workflowDir -PathType Container) 
     })
 $remoteCi = if ($workflowNames.Count -gt 0) { $workflowNames -join ', ' } else { 'missing' }
 
+$date = Get-Date -Format 'yyyy-MM-dd'
+if (-not $RunDir) { $RunDir = Join-Path $HubRoot "runs\$($repoInfo.Alias)\$date-$Topic" }
+$RunDir = [IO.Path]::GetFullPath($RunDir)
+
 $isUnregisteredGit = $null -eq $registryEntry -and (Test-Path -LiteralPath (Join-Path $repoInfo.Path '.git'))
 $emptyCommand = if ($isUnregisteredGit) { 'none' } else { '<fill: command>' }
 $targetedTest = $emptyCommand
@@ -161,7 +162,7 @@ if ($null -ne $registryEntry) {
     $regenerate = [string]$registryEntry.commands.regenerate
     $fullGate = Get-GateCommand $registryEntry $null $false
     $e2e = [string]$registryEntry.commands.e2e
-    $logDir = Join-Path $repoInfo.Path "$($registryEntry.logDir)\$Topic"
+    $logDir = if ($registryEntry.logDir -eq '@runDir') { Join-Path $RunDir 'logs' } else { Join-Path $repoInfo.Path "$($registryEntry.logDir)\$Topic" }
 }
 if ($PSBoundParameters.ContainsKey('GateCommand')) { $fullGate = Get-GateCommand $registryEntry $GateCommand $true }
 
@@ -169,7 +170,7 @@ $planValue = if ($Plan) { $Plan } else { 'none — bounded design approved in ch
 $specValue = if ($Spec) { $Spec } else { 'none — bounded design approved in chat' }
 $tasksValue = if ($Tasks) { $Tasks } elseif ($Plan) { 'all' } else { '<fill: tasks or all>' }
 $riskValue = if ($Risk) { $Risk } else { '<fill: LOW|MEDIUM|HIGH and reason>' }
-$effortValue = if ($PSBoundParameters.ContainsKey('Effort')) { $Effort } elseif ($Risk -eq 'HIGH' -or $Model -eq 'gpt-6.2-astra') { 'high' } else { 'medium' }
+$effortValue = if ($Executor -eq 'codex' -and $astraEffort) { $astraEffort } elseif ($Effort) { $Effort } elseif ($Risk -eq 'HIGH') { 'high' } else { 'medium' }
 $allowedModels = if ($Executor -eq 'codex') { $codexModels } else { @('claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5') }
 if ($PSBoundParameters.ContainsKey('Model')) {
     if ($Model -notin $allowedModels) { throw "Unsupported $Executor executor model '$Model'. Allowed: $($allowedModels -join ', ')." }
@@ -180,9 +181,6 @@ elseif ($Executor -eq 'codex') {
 else {
     $Model = if ($Risk -eq 'HIGH') { 'claude-opus-5-5' } elseif ($Risk -eq 'LOW') { 'claude-haiku-5-5' } else { 'claude-sonnet-5-5' }
 }
-$date = Get-Date -Format 'yyyy-MM-dd'
-if (-not $RunDir) { $RunDir = Join-Path $HubRoot "runs\$($repoInfo.Alias)\$date-$Topic" }
-$RunDir = [IO.Path]::GetFullPath($RunDir)
 $selectedOwner = if ($GateOwner) { $GateOwner } elseif ($null -ne $registryEntry -and $null -ne $registryEntry.PSObject.Properties['gateOwner']) { [string]$registryEntry.gateOwner } else { 'launcher' }
 $gateOwnerText = 'launcher; run only targeted tests and analysis'
 if ($selectedOwner -eq 'executor') {
@@ -209,11 +207,9 @@ foreach ($name in @('AGENTS.md', 'LICENSE', 'SOURCE.md')) {
 $ponytailSource = Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'SOURCE.md')
 $ponytailTag = [regex]::Match($ponytailSource, '(?m)^- Tag: (\S+)').Groups[1].Value
 $ponytailCommit = [regex]::Match($ponytailSource, '(?m)^- Commit: ([0-9a-f]{7})').Groups[1].Value
-# From the first paragraph through "Never cut:"; the H1 and the closing note stay out.
-$ponytailRules = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'AGENTS.md')), '(?ms)^(?!#)\S.*?^Never cut:[^\r\n]*').Value
-if (-not $ponytailTag -or -not $ponytailCommit -or -not $ponytailRules) { throw "vendored ponytail pin or ruleset unreadable in $ponytailDir" }
-# Its headings drop one level so Code economy stays a single brief section.
-$codeEconomy = "Ponytail $ponytailTag (``$ponytailCommit``) rules, vendored in the hub. Report what you skipped or did not check in the report's Risks line." + [Environment]::NewLine + [Environment]::NewLine + ((($ponytailRules -split '\r?\n') -replace '^## ', '### ') -join [Environment]::NewLine)
+$ponytailNeverCut = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $ponytailDir 'AGENTS.md')), '(?m)^Never cut:[^\r\n]+').Value
+if (-not $ponytailTag -or -not $ponytailCommit -or -not $ponytailNeverCut) { throw "vendored ponytail pin or protections unreadable in $ponytailDir" }
+$codeEconomy = "Ponytail $ponytailTag (``$ponytailCommit``) rules, vendored in the hub. Report what you skipped or did not check in the report's Risks line. Make the minimum complete diff: use existing patterns, skip unrequested features, options and abstractions, cover affected callers, and add focused tests for new logic." + [Environment]::NewLine + [Environment]::NewLine + $ponytailNeverCut
 
 $values = @{
     codeEconomy = $codeEconomy
@@ -239,7 +235,7 @@ $values = @{
     longSteps = 'none'
     logDir = $logDir
     gateOwner = $gateOwnerText
-    reportTemplate = $reportTemplate
+    reportTemplate = (Get-Content -Raw -LiteralPath $reportTemplate).Trim()
     commitPolicy = if ($Executor -eq 'codex') { 'Leave changes uncommitted; the reviewer commits.' } else { 'Commit only when assigned.' }
     topic = $Topic
     date = $date

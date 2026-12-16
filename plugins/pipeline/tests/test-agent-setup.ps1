@@ -87,6 +87,9 @@ try {
     Assert-True (Test-Path (Join-Path $env:PIPELINE_HOME 'runs\.locks')) 'state layout not initialized'
     $updated = Join-Path $work 'updated-skill'
     Copy-Item -LiteralPath $root -Destination $updated -Recurse
+    $reportMarker = 'Updated plugin cache report fixture'
+    $updatedReport = Join-Path $updated 'templates\report.md'
+    Add-Content -LiteralPath $updatedReport -Value $reportMarker
     $root = $updated
     $relink = Invoke-Setup 'setup-codex-home.ps1'
     Assert-True ($relink.ExitCode -eq 0 -and $relink.Output.Contains('relink')) 'cache update not relinked for Codex'
@@ -94,7 +97,7 @@ try {
     Assert-True ($updatedClaude.ExitCode -eq 0 -and -not (Test-Path $legacyAgent) -and -not (Test-Path $legacySkill)) 'Claude setup must not create duplicate links after a cache update'
     Assert-True ((Get-Item (Join-Path $codexHome 'skills\pipeline')).ResolveLinkTarget($true).FullName -eq $updated) 'updated Codex skill points to old cache'
     $linkedBrief = & pwsh -NoProfile -File (Join-Path $codexHome 'skills\pipeline\bin\new-brief.ps1') -Repo $work -Topic linked-skill -DryRun 2>&1 | Out-String
-    Assert-True ($LASTEXITCODE -eq 0 -and $linkedBrief.Contains((Join-Path $updated 'templates\report.md'))) 'linked skill must resolve code from the updated plugin cache'
+    Assert-True ($LASTEXITCODE -eq 0 -and $linkedBrief.Contains($reportMarker) -and -not $linkedBrief.Contains($updatedReport)) 'linked skill must embed the updated plugin cache report without its template path'
     foreach ($contents in @('', 'user instructions')) {
         (Get-Item (Join-Path $codexHome 'AGENTS.md')).Delete()
         Set-Content (Join-Path $codexHome 'AGENTS.md') $contents -NoNewline

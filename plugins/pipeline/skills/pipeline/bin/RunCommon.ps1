@@ -1,6 +1,16 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$codexAstraModels = @('gpt-6.3-astra', 'gpt-6.2-astra')
+$codexModels = @('gpt-6.1-terra', 'gpt-6.2-sol') + $codexAstraModels
+
+function Get-CodexAstraEffort([string]$Model, [string]$Effort) {
+    if ($Model -notin $codexAstraModels) { return }
+    if (-not $Effort) { return 'high' }
+    if ($Effort -notin @('high', 'xhigh')) { throw "$Model requires high or xhigh effort." }
+    return $Effort
+}
+
 function Get-PipelineSkillRoot {
     $directory = Get-Item -LiteralPath (Join-Path $PSScriptRoot '..') -Force
     if ($directory.LinkType) { return $directory.ResolveLinkTarget($true).FullName }
@@ -180,7 +190,7 @@ function Get-ExecutorDeadline([double]$TimeoutMinutes, [datetimeoffset]$LaunchLo
 }
 
 function Get-ExecutorRoleHeader([string]$BriefPath, $Deadline, [string]$RunDir) {
-    return "EXECUTOR ROLE: Execute the assigned brief below directly. Original brief path: $BriefPath`r`nRun directory: $RunDir (for progress.md and jobs.pid).`r`nDo not dispatch or relaunch a live agent. Assigned launcher fixture tests and dry runs are allowed.`r`n" + $Deadline.Header + "`r`n"
+    return "EXECUTOR ROLE: Execute the assigned brief below directly. Original brief path: $BriefPath`r`nRun directory: $RunDir (for progress.md and jobs.pid). Use this directory for any assigned run-gate.ps1 call.`r`nDo not dispatch or relaunch a live agent. Assigned launcher fixture tests and dry runs are allowed.`r`n" + $Deadline.Header + "`r`n"
 }
 
 function Stop-RunJobs([string]$RunDir, [datetime]$StartedAt) {
@@ -379,6 +389,30 @@ function Test-AncestorProcess([int]$OwnerPid) {
     return $false
 }
 
+function Wait-HeavyGateLock([string]$LockDir, [string]$Target, [string]$RunDir, [datetime]$WaitUntil, [switch]$TryOnce) {
+    $lock = $null
+    while ($TryOnce -or [datetime]::UtcNow -lt $WaitUntil) {
+        $waiting = $null -ne $lock
+        $lock = Enter-RepoLock $LockDir $Target $RunDir
+        if ($TryOnce) { return $lock }
+        $remainingMilliseconds = ($WaitUntil - [datetime]::UtcNow).TotalMilliseconds
+        if ($lock.Acquired) {
+            if ($remainingMilliseconds -gt 0) { return $lock }
+            Exit-RepoLock $lock
+            return $null
+        }
+        if ($remainingMilliseconds -le 0) { break }
+        if (-not $waiting) {
+            $owner = if ($lock.State.Status -eq 'busy') { $lock.State.Owner }
+            $busyRun = if ($owner) { $owner.runDir } else { 'unknown' }
+            $busyPid = if ($owner) { $owner.pid } else { 'unknown' }
+            Write-Host "heavy gate: waiting for the machine lock (run $busyRun, pid $busyPid)"
+        }
+        Start-Sleep -Milliseconds ([Math]::Ceiling([Math]::Min(5000, $remainingMilliseconds)))
+    }
+    return $lock
+}
+
 function Exit-RepoLock($Lock) {
     try { Remove-Item -LiteralPath $Lock.State.Path -Force -ErrorAction Stop }
     finally {
@@ -515,10 +549,9 @@ function Get-GateFailures([string]$Log, [string]$Pattern, [int]$Limit = 40) {
 # The executor may already have run this gate through run-gate.ps1: a green or red,
 # untimed gate.json with the same command, cwd and source fingerprint is reused
 # (reused: true). Otherwise the launcher runs the gate and keeps an executor
-# result it did not reuse as gate.executor.json. A fix loop runs in a new run
-# directory while the resumed executor follows the original brief's run-gate
-# line, so without a gate.json here the brief's directory is consulted under the
-# same rule; a match is copied here with reusedFrom and the original is left as is.
+# result it did not reuse as gate.executor.json. A fix loop can reuse evidence
+# from the brief's directory when its own run has no gate.json. A match is
+# copied here with reusedFrom and the original is left as is.
 function Get-GateTimeoutMinutes($Entry, [double]$Explicit, [bool]$ExplicitSet) {
     if ($ExplicitSet -or $null -eq $Entry -or $null -eq $Entry.PSObject.Properties['gateTimeoutMinutes']) { return $Explicit }
     return [double]$Entry.gateTimeoutMinutes
@@ -533,7 +566,8 @@ function Get-GateRetries($Entry, $Defaults) {
     return 1
 }
 
-function Invoke-LauncherGate($Command, [string]$RepoPath, [string]$RunDir, [double]$TimeoutMinutes, [string]$FailurePattern, [string]$BriefDir, [int]$GateRetries = 1) {
+function Invoke-LauncherGate($Command, [string]$RepoPath, [string]$RunDir, [double]$TimeoutMinutes, [string]$FailurePattern, [string]$BriefDir, [int]$GateRetries = 1,
+    [string]$HeavyGateTarget, [string]$LockDir, [datetime]$LaunchedAt) {
     $jsonPath = Join-Path $RunDir 'gate.json'
     $sourcePath = $jsonPath
     if (-not (Test-Path -LiteralPath $jsonPath -PathType Leaf) -and $BriefDir) {
@@ -566,7 +600,34 @@ function Invoke-LauncherGate($Command, [string]$RepoPath, [string]$RunDir, [doub
             $prior | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $RunDir 'gate.executor.json') -Encoding utf8
         }
     }
-    return Invoke-PostRunGate $Command $RepoPath $RunDir $TimeoutMinutes 'launcher' $FailurePattern $GateRetries
+    $heavyLock = $null
+    try {
+        if ($HeavyGateTarget) {
+            $waitMinutes = [Math]::Max(0.0, 115 - $TimeoutMinutes * ($GateRetries + 1))
+            $waitUntil = $LaunchedAt.AddMinutes($waitMinutes)
+            $heavyLock = Wait-HeavyGateLock $LockDir $HeavyGateTarget $RunDir $waitUntil
+            if ($null -eq $heavyLock -or -not $heavyLock.Acquired) {
+                $deferred = [ordered]@{
+                    command = $Command
+                    cwd = $RepoPath
+                    owner = 'launcher'
+                    deferred = $true
+                    reason = if ($null -eq $heavyLock) { 'heavy gate budget exhausted' } else { 'heavy gate busy' }
+                    exitCode = $null
+                    timedOut = $false
+                    reused = $false
+                    attempts = @()
+                }
+                $deferred | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $jsonPath -Encoding utf8
+                return $deferred
+            }
+            if ($heavyLock.State.Status -eq 'stale') { Write-Host "warning: stale heavy gate lock taken over: $($heavyLock.State.Path)" }
+        }
+        return Invoke-PostRunGate $Command $RepoPath $RunDir $TimeoutMinutes 'launcher' $FailurePattern $GateRetries
+    }
+    finally {
+        if ($null -ne $heavyLock -and $heavyLock.Acquired) { Exit-RepoLock $heavyLock }
+    }
 }
 
 # A launcher exit without the executor's report still leaves one: STATUS failed,

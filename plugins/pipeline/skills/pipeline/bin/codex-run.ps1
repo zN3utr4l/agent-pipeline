@@ -10,10 +10,8 @@ param(
 
     [string]$Resume,
 
-    [ValidateSet('gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra')]
     [string]$Model,
 
-    [ValidateSet('medium', 'high', 'xhigh')]
     [Alias('Effort')]
     [string]$ReasoningEffort,
 
@@ -50,24 +48,48 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$launchedAt = [DateTime]::UtcNow
 
 . (Join-Path $PSScriptRoot 'RunCommon.ps1')
 if ($ReadOnly -and ($FullAccess -or $PSBoundParameters.ContainsKey('FixLoop') -or $AllowExtraFixLoop)) {
     Write-Output 'codex-run: refused | -ReadOnly cannot be combined with -FullAccess, -FixLoop or -AllowExtraFixLoop.'
     exit 3
 }
+$modelExplicit = $PSBoundParameters.ContainsKey('Model')
+$effortExplicit = $PSBoundParameters.ContainsKey('ReasoningEffort')
+$freshEfforts = @('medium', 'high', 'xhigh')
+if (-not $Resume) {
+    if ($modelExplicit -and $Model -notin $codexModels) { throw "Unsupported Codex model '$Model'. Allowed: $($codexModels -join ', ')." }
+    if ($effortExplicit -and $ReasoningEffort -notin $freshEfforts) { throw "Unsupported reasoning effort '$ReasoningEffort'. Allowed: $($freshEfforts -join ', ')." }
+}
 $HubRoot = Get-PipelineHome -NoCreate:$DryRun
-if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
+$codexAvailable = $null -ne (Get-Command codex -ErrorAction SilentlyContinue)
+if (-not $codexAvailable) {
     if ($ReadOnly) { Write-Output 'codex-run: refused | Codex is unavailable; a read-only review cannot fall back to Claude.'; exit 75 }
     if ($Resume) { Write-Output 'codex-run: refused | Codex is unavailable; a Codex session cannot resume through Claude. Create a fresh brief.'; exit 3 }
+}
+if (-not (Test-Path -LiteralPath $Brief -PathType Leaf)) { throw "Brief file not found: $Brief" }
+if ($PSBoundParameters.ContainsKey('FixLoop') -and -not $Resume) { throw '-FixLoop applies to -Resume only' }
+$Brief = (Resolve-Path -LiteralPath $Brief).Path
+$registry = Get-ExecutorRegistry $HubRoot
+$briefIdentity = Get-BriefExecutorIdentity $Brief 'codex'
+$resolvedEffort = $ReasoningEffort
+if (-not $Resume) {
+    if (-not $modelExplicit) { $Model = if ($briefIdentity.Model) { $briefIdentity.Model } else { [string]$registry.Defaults.codexModel } }
+    if (-not $effortExplicit) { $resolvedEffort = $briefIdentity.Effort }
+    if ($Model -notin $codexModels) { throw "Unsupported resolved Codex model '$Model'. Allowed: $($codexModels -join ', ')." }
+    $astraEffort = Get-CodexAstraEffort $Model $resolvedEffort
+    if ($astraEffort) { $resolvedEffort = $astraEffort }
+    elseif (-not $resolvedEffort) { $resolvedEffort = 'medium' }
+    if ($resolvedEffort -notin $freshEfforts) { throw "Unsupported resolved reasoning effort '$resolvedEffort'." }
+}
+if (-not $codexAvailable) {
     Write-Warning 'Codex is not on PATH; using the Claude executor.'
     $fallback = @{}
     foreach ($name in @('Repo', 'Brief', 'RunDir', 'TimeoutMinutes', 'GateCommand', 'GateTimeoutMinutes', 'FixLoop', 'AllowExtraFixLoop', 'SkipQuotaCheck', 'QuotaCapPercent', 'LockDir', 'DryRun')) {
         if ($PSBoundParameters.ContainsKey($name)) { $fallback[$name] = $PSBoundParameters[$name] }
     }
-    $fallbackEffort = $ReasoningEffort
-    if (-not $PSBoundParameters.ContainsKey('ReasoningEffort') -and (Test-Path -LiteralPath $Brief -PathType Leaf)) { $fallbackEffort = (Get-BriefExecutorIdentity $Brief 'codex').Effort }
-    $fallback.Effort = if ($fallbackEffort -in @('high', 'xhigh')) { $fallbackEffort } else { 'medium' }
+    $fallback.Effort = $resolvedEffort
     $fallback.Model = if ($fallback.Effort -in @('high', 'xhigh')) { 'claude-opus-5-5' } else { 'claude-sonnet-5-5' }
     & (Join-Path $PSScriptRoot 'claude-run.ps1') @fallback
     exit $LASTEXITCODE
@@ -222,21 +244,13 @@ function Find-RecordedCodexRun([string]$Alias, [string]$SessionId, [string]$Brie
     }
     foreach ($path in @($paths | Select-Object -Unique)) {
         try { $meta = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json } catch { continue }
-        if ($null -ne $meta.PSObject.Properties['sessionId'] -and [string]$meta.sessionId -eq $SessionId) {
+        if ($meta -is [pscustomobject] -and $null -ne $meta.PSObject.Properties['sessionId'] -and [string]$meta.sessionId -eq $SessionId) {
             return [pscustomobject]@{ Meta = $meta; Path = $path }
         }
     }
     return $null
 }
 
-if (-not (Test-Path -LiteralPath $Brief -PathType Leaf)) {
-    throw "Brief file not found: $Brief"
-}
-if ($PSBoundParameters.ContainsKey('FixLoop') -and -not $Resume) {
-    throw '-FixLoop applies to -Resume only'
-}
-$Brief = (Resolve-Path -LiteralPath $Brief).Path
-$registry = Get-ExecutorRegistry $HubRoot
 $repoInfo = Resolve-ExecutorTarget $HubRoot $Repo
 $attemptStartedAt = [datetime]::MinValue
 $startedAt = [datetime]::MinValue
@@ -259,11 +273,6 @@ if ($TimeoutMinutes + $gateBudgetMinutes -gt 115) {
 if (-not $PSBoundParameters.ContainsKey('AutoCompactTokens')) {
     $AutoCompactTokens = [int]$registry.Defaults.autoCompactTokens
 }
-$allowedModels = @('gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra')
-$modelExplicit = $PSBoundParameters.ContainsKey('Model')
-$effortExplicit = $PSBoundParameters.ContainsKey('ReasoningEffort')
-$resolvedEffort = $ReasoningEffort
-$briefIdentity = Get-BriefExecutorIdentity $Brief 'codex'
 if ($Resume) {
     $recordedRun = Find-RecordedCodexRun $repoInfo.Alias $Resume $Brief $RunDir $repoInfo.Path
     $recordedReadOnly = $null -ne $recordedRun -and $null -ne $recordedRun.Meta.PSObject.Properties['readOnly'] -and
@@ -273,32 +282,31 @@ if ($Resume) {
         exit 3
     }
     if (-not $ReadOnly -and -not $PSBoundParameters.ContainsKey('FixLoop')) { throw '-FixLoop is required with -Resume' }
-    if ($null -ne $recordedRun -and $null -ne $recordedRun.Meta.PSObject.Properties['model'] -and [string]$recordedRun.Meta.model -and [string]$recordedRun.Meta.model -notin $allowedModels) {
-        Write-Output "codex-run: refused | recorded model '$($recordedRun.Meta.model)' is retired or unsupported; start a fresh executor with a fix-<n>.md brief in the same run directory."
+    $recordedModel = if ($recordedRun -and $recordedRun.Meta.PSObject.Properties['model']) { [string]$recordedRun.Meta.model }
+    $recordedEffort = if ($recordedRun -and $recordedRun.Meta.PSObject.Properties['reasoningEffort']) { [string]$recordedRun.Meta.reasoningEffort }
+    if ($recordedModel -and $recordedModel -notin $codexModels) {
+        Write-Output "codex-run: refused | recorded model '$recordedModel' is retired or unsupported; start a fresh executor with a fix-<n>.md brief in the same run directory."
         exit 3
     }
-    if (-not $modelExplicit -or -not $effortExplicit) {
-        $hasIdentity = $null -ne $recordedRun -and
-            $null -ne $recordedRun.Meta.PSObject.Properties['model'] -and [string]$recordedRun.Meta.model -and
-            $null -ne $recordedRun.Meta.PSObject.Properties['reasoningEffort'] -and [string]$recordedRun.Meta.reasoningEffort
-        if (-not $hasIdentity) {
-            Write-Output "codex-run: refused | Cannot establish prior session identity for resume '$Resume' from metadata; supply the explicit original model and reasoning effort."
-            exit 3
-        }
-        if (-not $modelExplicit) { $Model = [string]$recordedRun.Meta.model }
-        if (-not $effortExplicit) { $resolvedEffort = [string]$recordedRun.Meta.reasoningEffort }
+    if ($modelExplicit -and $recordedModel -and $Model -ne $recordedModel) {
+        Write-Output "codex-run: refused | explicit model '$Model' conflicts with recorded model '$recordedModel'."
+        exit 3
+    }
+    if ($effortExplicit -and $recordedEffort -and $resolvedEffort -ne $recordedEffort) {
+        Write-Output "codex-run: refused | explicit reasoning effort '$resolvedEffort' conflicts with recorded reasoning effort '$recordedEffort'."
+        exit 3
+    }
+    if ((-not $recordedModel -or -not $recordedEffort) -and (-not $modelExplicit -or -not $effortExplicit)) {
+        Write-Output "codex-run: refused | Cannot establish prior session identity for resume '$Resume' from metadata; supply the explicit original model and reasoning effort."
+        exit 3
+    }
+    if ($recordedModel) { $Model = $recordedModel }
+    if ($recordedEffort) { $resolvedEffort = $recordedEffort }
+    if ($Model -notin $codexModels -or $resolvedEffort -notin ($freshEfforts + 'low')) {
+        Write-Output "codex-run: refused | unsupported resume model or reasoning effort '$Model/$resolvedEffort'."
+        exit 3
     }
 }
-if (-not $Resume) {
-    if (-not $modelExplicit -and $briefIdentity.Model) { $Model = $briefIdentity.Model }
-    if (-not $effortExplicit -and $briefIdentity.Effort) { $resolvedEffort = $briefIdentity.Effort }
-}
-if (-not $Model) { $Model = [string]$registry.Defaults.codexModel }
-if (-not $resolvedEffort) { $resolvedEffort = 'medium' }
-if ($Model -notin $allowedModels) { throw "Unsupported resolved Codex model '$Model'. Allowed: $($allowedModels -join ', ')." }
-$allowedEfforts = @('medium', 'high', 'xhigh')
-if ($Resume) { $allowedEfforts += 'low' }
-if ($resolvedEffort -notin $allowedEfforts) { throw "Unsupported resolved reasoning effort '$resolvedEffort'." }
 if (-not $Resume -and (($modelExplicit -and $briefIdentity.Model -and $Model -ne $briefIdentity.Model) -or ($effortExplicit -and $briefIdentity.Effort -and $resolvedEffort -ne $briefIdentity.Effort))) {
     Write-Output "identity override: brief $($briefIdentity.Model)/$($briefIdentity.Effort); explicit selection $Model/$resolvedEffort"
 }
@@ -315,7 +323,10 @@ if ($refusal) {
     Write-Output "codex-run: refused | $refusal"
     exit 3
 }
-if (-not $PSBoundParameters.ContainsKey('QuotaCapPercent')) { $QuotaCapPercent = [int]$registry.Defaults.quotaCapPercent }
+if (-not $PSBoundParameters.ContainsKey('QuotaCapPercent')) {
+    $capKey = if ($Resume -and $null -ne $registry.Defaults.PSObject.Properties['quotaCapPercentResume']) { 'quotaCapPercentResume' } else { 'quotaCapPercent' }
+    $QuotaCapPercent = [int]$registry.Defaults.$capKey
+}
 # A dry run spends nothing, so only a real launch pays for the quota reading.
 if (-not $DryRun -and -not $SkipQuotaCheck) {
     $gate = Test-QuotaGate 'codex' $QuotaCapPercent ([int]$registry.Defaults.quotaRefreshTimeoutSeconds) '' $QuotaCacheDir ([int]$registry.Defaults.quotaCacheTtlSeconds)
@@ -396,7 +407,6 @@ if ($DryRun) {
 
 $heavyGate = -not $ReadOnly -and $null -ne $repoInfo.Entry -and $null -ne $repoInfo.Entry.PSObject.Properties['heavyGate'] -and $repoInfo.Entry.heavyGate -eq $true
 $heavyGateTarget = Join-Path $HubRoot '.heavy-gate'
-$heavyLock = $null
 $repoLock = $null
 $deviceLocks = [Collections.Generic.List[object]]::new()
 if (-not $ReadOnly) {
@@ -423,17 +433,6 @@ foreach ($serial in @(Get-BriefDevices $Brief)) {
     }
     $deviceLocks.Add($deviceLock)
     if ($deviceLock.State.Status -eq 'stale') { Write-Output "warning: stale device lock taken over: $serial ($($deviceLock.State.Path))" }
-}
-if ($heavyGate) {
-    $heavyLock = Enter-RepoLock $LockDir $heavyGateTarget $RunDir
-    if (-not $heavyLock.Acquired) {
-        $owner = $heavyLock.State.Owner
-        $busyRun = if ($owner) { $owner.runDir } else { 'unknown' }
-        $busyPid = if ($owner) { $owner.pid } else { 'unknown' }
-        Write-Output "heavy gate busy: another heavy-gate run holds the machine lock (run $busyRun, pid $busyPid)"
-        exit 3
-    }
-    if ($heavyLock.State.Status -eq 'stale') { Write-Output "warning: stale heavy gate lock taken over: $($heavyLock.State.Path)" }
 }
 $attemptStartedAt = [DateTime]::UtcNow
 $attempts = Get-RunAttempts $RunDir ([bool]$Resume)
@@ -478,6 +477,7 @@ if ($helperGap) {
         outOfCredits    = $false
         rateLimited     = $false
         sandboxBlocked  = $true
+        execRejections  = 0
         model            = $Model
         briefModel       = $briefIdentity.Model
         briefEffort      = $briefIdentity.Effort
@@ -525,7 +525,19 @@ $deadline = Get-ExecutorDeadline $TimeoutMinutes ([datetimeoffset]$startedAt)
 $reportBefore = if (Test-Path -LiteralPath $reportPath) { Get-Item -LiteralPath $reportPath } else { $null }
 $reportBeforeTime = if ($null -ne $reportBefore) { $reportBefore.LastWriteTimeUtc } else { $null }
 $reportBeforeText = if ($null -ne $reportBefore) { [IO.File]::ReadAllText($reportPath) } else { $null }
-$process = Start-Process @startArgs
+$previousLockDir = $env:PIPELINE_RUN_LOCK_DIR
+$previousBriefDir = $env:PIPELINE_RUN_BRIEF_DIR
+try {
+    if (-not $ReadOnly) {
+        $env:PIPELINE_RUN_LOCK_DIR = [IO.Path]::GetFullPath($LockDir)
+        $env:PIPELINE_RUN_BRIEF_DIR = [IO.Path]::GetDirectoryName($Brief)
+    }
+    $process = Start-Process @startArgs
+}
+finally {
+    $env:PIPELINE_RUN_LOCK_DIR = $previousLockDir
+    $env:PIPELINE_RUN_BRIEF_DIR = $previousBriefDir
+}
 $launchedProcessId = $process.Id
 $launchedProcessStartedAt = $process.StartTime.ToUniversalTime()
 $timeoutMilliseconds = [int][Math]::Min([int]::MaxValue, [Math]::Ceiling($TimeoutMinutes * 60 * 1000))
@@ -565,6 +577,7 @@ $errorRecords = (($stderr -split '\r?\n') | Where-Object {
     }) -join "`n"
 $review = $null
 $reviewError = $null
+$freshReport = $false
 if ($ReadOnly) {
     try {
         $review = Read-CodexReview $finalMessagePath
@@ -573,26 +586,40 @@ if ($ReadOnly) {
     }
     catch { $review = $null; $reviewError = "invalid review: $($_.Exception.Message)" }
 }
-elseif (Test-Path -LiteralPath $finalMessagePath) {
-    $reportChanged = (Test-Path -LiteralPath $reportPath) -and (
+else {
+    $freshReport = (Test-Path -LiteralPath $reportPath) -and (
         $null -eq $reportBefore -or (Get-Item -LiteralPath $reportPath).LastWriteTimeUtc -ne $reportBeforeTime -or
         [IO.File]::ReadAllText($reportPath) -cne $reportBeforeText)
-    $destination = if ($reportChanged) { Join-Path $RunDir 'report.final-message.md' } else { $reportPath }
-    Move-Item -LiteralPath $finalMessagePath -Destination $destination -Force
+    if (Test-Path -LiteralPath $finalMessagePath) {
+        $destination = if ($freshReport) { Join-Path $RunDir 'report.final-message.md' } else { $reportPath }
+        Move-Item -LiteralPath $finalMessagePath -Destination $destination -Force
+        $freshReport = $true
+    }
 }
 $reportPresent = if ($ReadOnly) { $null -ne $review } else { (Test-Path -LiteralPath $reportPath) -and (Get-Item -LiteralPath $reportPath).LastWriteTimeUtc -ge $attemptStartedAt }
 $executorFailed = $exitCode -ne 0 -or -not $reportPresent
 $outOfCredits = [bool]($executorFailed -and $errorRecords -match '(?i)out of credits')
 $rateLimited = [bool]($executorFailed -and $errorRecords -match '(?i)usage limit|rate limit|too many requests|\b429\b|\bat capacity\b|\boverloaded\b|\bserver (?:is )?busy\b')
-$sandboxBlocked = [bool]($combined -match '(?im)^\S+\s+ERROR\b.*(orchestrator_helper_launch_failed|fs sandbox helper|os error 225|codex-windows-sandbox-setup|Failed to create unified exec process)')
+$execRejections = [regex]::Matches($errorRecords, '(?im)^.*Failed to create unified exec process').Count
+$sandboxSetupFailed = $errorRecords -match '(?i)orchestrator_helper_launch_failed|fs sandbox helper|os error 225|codex-windows-sandbox-setup|runner handshake task failed|provisioning service'
+$recoveredExecRejection = $execRejections -eq 1 -and $exitCode -eq 0 -and -not $timedOut -and $freshReport -and $reportPresent -and
+    (Get-Content -LiteralPath $reportPath -TotalCount 1) -match '^STATUS:[ \t]*ready_for_review[ \t]*$'
+$sandboxBlocked = $sandboxSetupFailed -or ($execRejections -gt 0 -and -not $recoveredExecRejection)
 $wrapperExitCode = if ($timedOut) { 124 } elseif ($sandboxBlocked -and $exitCode -eq 0) { 75 } elseif ($exitCode -eq 0 -and -not $reportPresent) { 1 } else { $exitCode }
 $gateResult = $null
 if (-not $ReadOnly -and $wrapperExitCode -eq 0 -and $reportPresent -and (Test-GateEnabled $selectedGate)) {
-    $gateResult = Invoke-LauncherGate $selectedGate $repoInfo.Path $RunDir $GateTimeoutMinutes (Get-GateFailurePattern $repoInfo.Entry) ([IO.Path]::GetDirectoryName($Brief)) (Get-GateRetries $repoInfo.Entry $registry.Defaults)
-    $reusedNote = if ($gateResult.reused) { ' (reused)' } else { '' }
-    $flakyNote = if (($gateResult -is [Collections.IDictionary] -and $gateResult.Contains('flaky') -or $null -ne $gateResult.PSObject.Properties['flaky']) -and $gateResult.flaky) { " (flaky: green on retry $(@($gateResult.attempts).Count - 1); $(@($gateResult.attempts[0].failures).Count) failures first)" } else { '' }
-    Write-Output "gate: exit $($gateResult.exitCode)$flakyNote$reusedNote"
-    if ($gateResult.timedOut -or $gateResult.exitCode -ne 0) { $wrapperExitCode = 5 }
+    $heavyGateArgs = if ($heavyGate) { @{ HeavyGateTarget = $heavyGateTarget; LockDir = $LockDir; LaunchedAt = $launchedAt } } else { @{} }
+    $gateResult = Invoke-LauncherGate $selectedGate $repoInfo.Path $RunDir $GateTimeoutMinutes (Get-GateFailurePattern $repoInfo.Entry) ([IO.Path]::GetDirectoryName($Brief)) (Get-GateRetries $repoInfo.Entry $registry.Defaults) @heavyGateArgs
+    if ($gateResult -is [Collections.IDictionary] -and $gateResult.Contains('deferred')) {
+        $wrapperExitCode = 6
+        Write-Output "gate: deferred ($($gateResult.reason); run run-gate.ps1)"
+    }
+    else {
+        $reusedNote = if ($gateResult.reused) { ' (reused)' } else { '' }
+        $flakyNote = if (($gateResult -is [Collections.IDictionary] -and $gateResult.Contains('flaky') -or $null -ne $gateResult.PSObject.Properties['flaky']) -and $gateResult.flaky) { " (flaky: green on retry $(@($gateResult.attempts).Count - 1); $(@($gateResult.attempts[0].failures).Count) failures first)" } else { '' }
+        Write-Output "gate: exit $($gateResult.exitCode)$flakyNote$reusedNote"
+        if ($gateResult.timedOut -or $gateResult.exitCode -ne 0) { $wrapperExitCode = 5 }
+    }
 }
 $reportSynthesized = $false
 if (-not $reportPresent) {
@@ -631,6 +658,7 @@ $meta = [ordered]@{
     outOfCredits    = $outOfCredits
     rateLimited     = $rateLimited
     sandboxBlocked  = $sandboxBlocked
+    execRejections  = $execRejections
     model            = $Model
     briefModel       = $briefIdentity.Model
     briefEffort      = $briefIdentity.Effort
@@ -653,7 +681,7 @@ Invoke-TaskUsage $HubRoot $RunDir 'finish' | Write-Output
 
 $reportState = if ($reportPresent) { 'written' } else { 'missing' }
 $executorExitNote = if ($wrapperExitCode -ne $exitCode) { " (executor $exitCode)" } else { '' }
-Write-Output "codex-run: exit $wrapperExitCode$executorExitNote | session $sessionId | report $reportState | outOfCredits $outOfCredits | rateLimited $rateLimited | sandboxBlocked $sandboxBlocked | timedOut $timedOut"
+Write-Output "codex-run: exit $wrapperExitCode$executorExitNote | session $sessionId | report $reportState | outOfCredits $outOfCredits | rateLimited $rateLimited | sandboxBlocked $sandboxBlocked | timedOut $timedOut | execRejections $execRejections"
 Write-Output "run dir: $RunDir"
 exit $wrapperExitCode
 }
@@ -665,11 +693,8 @@ finally {
     [void](Stop-RunJobs $RunDir $startedAt)
     Write-LineEndingSummary $repoInfo.Path $RunDir
     try {
-        try { if ($null -ne $heavyLock -and $heavyLock.Acquired) { Exit-RepoLock $heavyLock } }
-        finally {
-            try { foreach ($deviceLock in $deviceLocks) { Exit-RepoLock $deviceLock } }
-            finally { if ($null -ne $repoLock) { Exit-RepoLock $repoLock } }
-        }
+        try { foreach ($deviceLock in $deviceLocks) { Exit-RepoLock $deviceLock } }
+        finally { if ($null -ne $repoLock) { Exit-RepoLock $repoLock } }
     }
     finally { Set-RunExecutionState $false }
 }

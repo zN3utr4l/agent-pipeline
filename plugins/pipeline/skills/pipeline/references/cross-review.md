@@ -7,9 +7,9 @@
 Review HIGH before launch. LOW and MEDIUM briefs skip it unless the user asks.
 
 1. Write `<lot run dir>\review-<n>\brief.md` with target brief path, plan/spec link, and checks.
-2. Run `codex-run.ps1 -Repo <repo> -Brief <request> -RunDir <lot run dir>\review-<n> -ReadOnly -Model <gpt-6.2-sol|gpt-6.2-astra> -ReasoningEffort high -TimeoutMinutes 30`. Default to Sol.
+2. Run `codex-run.ps1 -Repo <repo> -Brief <request> -RunDir <lot run dir>\review-<n> -ReadOnly -Model <gpt-6.2-sol|gpt-6.3-astra|gpt-6.2-astra> -ReasoningEffort high -TimeoutMinutes 30`. Default to Sol.
 3. Arbitrate every finding: accepted edits the brief; rejected records its reason in the next request.
-4. Allow at most two rounds. Round 2 uses `-Resume <session> -ReadOnly` only after material brief changes. Write `review-<n+1>\brief.md` with dispositions and changed brief. Run `-RunDir <lot run dir>\review-<n+1> -Resume <session> -ReadOnly`. The launcher finds round 1's `meta.json` only under `PIPELINE_HOME\runs\<alias>\*\` or `*\*\`, so review folders stay inside the lot run directory.
+4. Allow at most two rounds. Round 2 uses `-Resume <session> -ReadOnly` only after material brief changes that alter risk. Put the delta, dispositions and new regression checks in `review-<n+1>\brief.md`. Run `-RunDir <lot run dir>\review-<n+1> -Resume <session> -ReadOnly`. The launcher finds round 1's `meta.json` only under `PIPELINE_HOME\runs\<alias>\*\` or `*\*\`, so review folders stay inside the lot run directory.
 
 Exit 0 is a valid review, not approval; BLOCKED, failed, or malformed never counts as approval.
 
